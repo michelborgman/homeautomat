@@ -27,6 +27,20 @@
     </header>
 
     {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+    {% if authenticated and collection_status.last_error %}
+      <p class="error" role="status">Observer: {{ collection_status.last_error }}</p>
+    {% elif authenticated %}
+      <p class="muted" role="status">
+        Observer status: {{ collection_status.state }}.
+        {% if collection_status.last_success_at %}
+          Last event batch committed: {{ collection_status.last_success_at }}.
+        {% endif %}
+        {% if collection_status.source_gap_count %}
+          Reconciliation gaps reported: {{ collection_status.source_gap_count }}
+          (last at {{ collection_status.last_gap_at }}).
+        {% endif %}
+      </p>
+    {% endif %}
 
     {% if not authenticated %}
       <p class="muted">Sign in with Homey to view devices. This dashboard does not control devices.</p>
@@ -34,8 +48,8 @@
     {% elif not homeys %}
       <p>No Homeys are associated with this Homey account.</p>
       <a class="button" data-refresh href="{{ url_for('dashboard') }}">Refresh</a>
-    {% elif homeys|length > 1 and not selected_homey %}
-      <p>Select which Homey to view. None is selected automatically when your account has multiple Homeys.</p>
+    {% elif homeys and not selected_homey %}
+      <p>Select which Homey to view. None is selected automatically when your account has multiple Homeys or its previous selection is unavailable.</p>
       <form action="{{ url_for('select_homey') }}" method="post">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <label for="homey_id">Homey</label>

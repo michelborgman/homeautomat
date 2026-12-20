@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <script type="text/javascript" src="/homey.js" data-origin="settings"></script>
+    <title>Homeautomat Observer</title>
+  </head>
+  <body>
+    <header class="homey-header">
+      <h1 class="homey-title">Homeautomat Observer</h1>
+      <p class="homey-subtitle">
+        Send read-only device observations to your private HTTPS observer.
+      </p>
+    </header>
+    <main>
+      <p>
+        This app requests broad Homey API access. Its code only reads device
+        inventory, metadata and capability values; it never sends control
+        actions. Trust this sender only on your private LAN.
+      </p>
+      <label class="homey-form-label" for="pi-url">Observer HTTPS endpoint</label>
+      <input class="homey-form-input" id="pi-url" type="url"
+        autocomplete="url" placeholder="https://observer.example/api/v1/observer/events">
+
+      <label class="homey-form-label" for="sender-secret">Dedicated sender secret</label>
+      <input class="homey-form-input" id="sender-secret" type="password"
+        autocomplete="new-password" placeholder="Leave blank to keep the saved secret">
+
+      <label class="homey-form-label" for="trusted-ca">Private CA certificate (PEM, optional)</label>
+      <textarea class="homey-form-input" id="trusted-ca" rows="8"
+        autocomplete="off" spellcheck="false"
+        placeholder="Paste only the trusted Caddy root certificate when it is not in Homey's system trust store"></textarea>
+
+      <button class="homey-button-primary-full" id="save">Save connection</button>
+      <pre id="status" role="status" aria-live="polite">Loading status…</pre>
+    </main>
+    <script>
+      function onHomeyReady(Homey) {
+        const url = document.getElementById('pi-url');
+        const secret = document.getElementById('sender-secret');
+        const ca = document.getElementById('trusted-ca');
+        const status = document.getElementById('status');
+        const button = document.getElementById('save');
+
+        Homey.get('piUrl', (error, value) => {
+          if (error) {
+            status.textContent = 'Could not load saved connection settings.';
+            return;
+          }
+          url.value = typeof value === 'string' ? value : '';
+        });
+        Homey.get('trustedCa', (error, value) => {
+          if (!error && typeof value === 'string') ca.value = value;
+        });
+
+        const renderStatus = () => {
+          Homey.get('observerStatus', (error, value) => {
+            if (error || !value) {
+              status.textContent = 'Status unavailable.';
+              return;
+            }
+            status.textContent = [
+              `State: ${value.state}`,
+              `Queued events: ${value.queued_events}`,
+              `Queue bytes: ${value.queue_bytes}`,
+              `Gap count: ${value.gap_count}`,
+              `Overflow: ${value.overflow ? 'YES — operator action required' : 'no'}`,
+              value.error ? `Last error: ${value.error}` : '',
+              value.last_acknowledged_at
+                ? `Last Pi acknowledgement: ${value.last_acknowledged_at}`
+                : 'No Pi acknowledgement yet.',
+            ].filter(Boolean).join('\n');
+          });
+        };
+        renderStatus();
+
+        button.addEventListener('click', () => {
+          let endpoint;
+          try {
+            endpoint = new URL(url.value);
+            if (
+              endpoint.protocol !== 'https:' ||
+              endpoint.username ||
+              endpoint.password ||
+              endpoint.search ||
+              endpoint.hash ||
+              endpoint.pathname !== '/api/v1/observer/events'
+            ) throw new Error();
+          } catch {
+            status.textContent = 'Enter a valid HTTPS observer events endpoint.';
+            return;
+          }
+          Homey.set('piUrl', endpoint.toString(), (error) => {
+            if (error) {
+              status.textContent = 'Could not save the observer URL.';
+              return;
+            }
+            Homey.set('trustedCa', ca.value.trim(), (caError) => {
+              if (caError) {
+                status.textContent = 'Could not save the trusted CA certificate.';
+                return;
+              }
+              const saveStatus = (secretError) => {
+                if (secretError) {
+                  status.textContent = 'Could not save the sender secret.';
+                  return;
+                }
+                secret.value = '';
+                status.textContent = 'Connection settings saved. TLS verification remains enabled.';
+                renderStatus();
+              };
+              if (secret.value) Homey.set('senderSecret', secret.value, saveStatus);
+              else saveStatus(null);
+            });
+          });
+        });
+        Homey.ready();
+      }
+    </script>
+  </body>
+</html>

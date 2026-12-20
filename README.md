@@ -1,14 +1,41 @@
 # Homey read-only device dashboard
 
-This small Flask app signs in with Homey OAuth and displays device names, classes,
-availability, and readiness. It only calls Homey's documented read APIs plus the
-required OAuth and Homey-session endpoints. It contains no device-control routes;
-Homey Pro remains in control of automations and devices.
+This project keeps the existing Flask dashboard, Homey browser sign-in,
+authenticated analysis API, and PostgreSQL history, and adds a local Homey Pro
+Apps SDK v3 observer. The Homey app subscribes to documented device and
+capability events and sends ordered observations to the Python receiver over
+private HTTPS. It does not periodically poll Homey or send device-control actions;
+Homey Pro remains in control of automations and devices. Opening or manually
+refreshing the existing dashboard still performs its on-demand Homey read.
 
 ## Homey API contract and permissions
 
-The implementation uses Homey's [HTTP specification](https://api.developer.homey.app/http-and-socket.io/http-specification.md)
-and [official API client](https://unpkg.com/homey-api@3.21.3/lib/AthomCloudAPI.js):
+The Homey observer is a separate local-only Node.js app in `homey-app/`.
+Homey's official [`homey-api` v3 reference](https://athombv.github.io/node-homey-api/HomeyAPI.html)
+documents `HomeyAPI.createAppAPI({ homey: this.homey })` and
+`devices.getDevices()`. Its implementation uses the documented SDK methods:
+
+- The manifest declares `homey:manager:api`. This permission is broad and can
+  access/control Homey through the API. The reviewed observer code only calls
+  read methods, device `update`/`delete` listeners,
+  `makeCapabilityInstance()` listeners, and documented manager device and
+  capability events; it does not call `setCapabilityValue` or other control
+  actions. Review the permission and code before installing.
+- `device.create`, `device.update`, and `device.delete` track inventory and
+  metadata. `capability.create`, `capability.update`, and
+  `capability.delete` trigger a one-off inventory reconciliation;
+  `makeCapabilityInstance(capabilityId, listener)` receives capability value
+  changes in real time. API socket `connect`, `disconnect`, and `reconnect`
+  events drive lifecycle handling.
+- A one-off inventory snapshot runs at startup and after reconnection. Event
+  listeners are attached before the snapshot; durable sequence ordering and
+  event-aware reconciliation protect against an older snapshot overwriting an
+  event observed while that snapshot was being read. Snapshots update current
+  state but do not manufacture transition history across an unknown interval.
+  Failed snapshots are retried with backoff.
+
+The existing Flask Homey sign-in and browser dashboard use the documented
+Homey HTTP/API contract as an independent, user-visible workflow:
 
 - Authorization uses `https://api.athom.com/oauth2/authorise` with
   `response_type=code`, `client_id`, `redirect_uri`, and `state`.
@@ -21,8 +48,16 @@ and [official API client](https://unpkg.com/homey-api@3.21.3/lib/AthomCloudAPI.j
   delegation token from `POST /delegation/token?audience=homey` and
   `POST /api/manager/users/login`.
 - Device listing uses `GET /api/manager/devices/device`. The documented
-  response is an object keyed by device ID; device fields include `name`,
-  `class`, `available`, and `ready`.
+  response is an object keyed by device ID. Homey's API reference documents
+  device `capabilities`, `capabilitiesObj`, and status/metadata properties.
+  `capabilitiesObj` entries contain a `value` and optional update metadata; the
+  observer stores the actual `value`, not the containing object. If a value is
+  absent from that object, the dashboard reads it using the documented
+  `GET /api/manager/devices/device/:deviceId/capability/:capabilityId` endpoint;
+  the event observer leaves it absent. The observer also records device `name`, `class`, `available`, `ready`,
+  `zone`, `virtualClass`, `lastSeenAt`, warning/repair fields, flags, and URI
+  when returned. It does not collect device settings, icons, notes, owner
+  details, or provider tokens.
 
 The HTTP specification currently names the authorization and token-code
 parameters differently; this app uses the names in Homey's API client.
@@ -34,26 +69,191 @@ read-only permission in the Homey developer app before using this dashboard;
 the app reports a safe permission error if Homey denies the request. No
 `scope` query parameter is added because it is not part of the documented
 authorization request. The [Homey API v3 device reference](https://athombv.github.io/node-homey-api/HomeyAPIV3Local.ManagerDevices.Device.html)
-documents the `available` and `ready` boolean properties shown by the UI.
+documents `capabilities`, `capabilitiesObj`, and device properties; the
+[ManagerDevices reference](https://athombv.github.io/node-homey-api/HomeyAPIV3Local.ManagerDevices.html)
+documents the read-only capability-value endpoint. The published
+[DeviceCapability implementation](https://unpkg.com/homey-api@3.21.3/lib/HomeyAPI/HomeyAPIV3/ManagerDevices/DeviceCapability.js)
+confirms the `capabilitiesObj[id].value` shape.
 
 Only the selected Homey's `localUrlSecure` is used. It must be HTTPS and its
 host must be under `.homey.homeylocal.com`; TLS certificate verification stays
 enabled. If the secure local address is missing or unreachable, the dashboard
 shows an error and does not fall back to `localUrl`, `remoteUrl`, or another
 host. With multiple Homeys, the user must select one explicitly.
-Refreshing re-reads account and device data; the button shows a loading label
-while the page reloads, and upstream requests have an eight-second timeout.
+The Flask dashboard still refreshes live device data when the signed-in user
+opens or manually refreshes the page; upstream requests have an eight-second
+timeout. This is not a background collector. Its Homey OAuth account and
+selection remain separate from the Homey SDK app's sender secret. Signing out
+ends only the browser session. To change the dashboard's connected account,
+stop the Python service and remove its private OAuth token file before signing
+in again; this does not remove the Homey app or its outbox.
+
+## Collected data and analysis API
+
+Observations are event-driven, not sampled. The Homey app durably queues each
+supported device/capability event before sending it, batches events in source
+sequence order, retries failures with backoff, and removes entries only after
+the Python receiver acknowledges its committed transaction. Stable event IDs
+and sequences make retries—including a committed request whose response was
+lost—idempotent. Current inventory and history updates, event deduplication
+metadata, stream sequence, and status are transactional in PostgreSQL.
+
+On startup/reconnect, the app sends a one-off inventory snapshot. A
+reconciliation snapshot re-bases current inventory without inventing
+transitions during a period when event delivery was unknown; it records a gap
+with a timestamp and reason. Capability values absent from the source remain
+absent, distinct from explicit JSON `null`. Disappeared devices remain in
+current inventory with `present: false`; a later observed reappearance makes
+them present again. History defaults to 90 days and is pruned on ingestion and
+by database-only maintenance; latest inventory and compact event-ID/sequence
+deduplication metadata are retained independently.
+
+This is not a promise that every provider transition reaches Homey: an app
+stopped, Homey stopped, or disconnected source cannot report events during
+that time. Reconnection snapshots can restore current state and mark a gap,
+but cannot reconstruct intermediate transitions. The Homey app settings
+outbox is bounded at 512 KiB / 2,048 events; capacity overflow is surfaced as
+an error and an explicit gap, never treated as successfully delivered. A
+snapshot too large for that capacity leaves an operator-visible terminal
+overflow for remediation. Homey app settings survive ordinary process/app
+restarts but are not a transactional filesystem or backup and can be lost when
+the app is uninstalled, Homey storage is reset, or Homey fails. Keep the
+trusted-LAN boundary and Homey storage limitations in mind.
+
+The receiver contract is `POST /api/v1/observer/events`. It requires the
+dedicated `HOMEY_INGEST_TOKEN` bearer secret (not the analysis token), accepts
+only supported JSON event shapes, caps request bodies at 1 MiB and batches at
+100 events, limits requests, and does not enable CORS. It logs neither bearer
+tokens nor payloads. A PostgreSQL error returns `503` without acknowledging
+the batch; the Homey app retains and retries it. Configure HTTPS with normal
+certificate verification; for an internal Caddy CA, paste only the trusted
+root certificate in Homey app settings. Never disable TLS verification.
+
+Three read-only endpoints are available:
+
+* `GET /api/v1/status` — event-observer state, last committed batch, source
+  sequence and event times, reported reconciliation gaps, sanitized errors,
+  database readiness, and retention.
+* `GET /api/v1/devices` — paginated current inventory, including capabilities.
+  Each item has `homey_id`, `device_id`, `observed_at`, `present`, `attributes`,
+  and `capabilities`.
+* `GET /api/v1/history` — timestamped changes with `homey_id`, `device_id`,
+  `field`, `event_type` (`initial` or `changed`), `old_present`, `old_value`,
+  `new_present`, and `new_value`.
+
+Status responses contain `state`, `selected_homey_id`, `last_attempt_at`,
+`last_success_at`, `last_error`, `database`, `observer_mode`,
+`last_event_received_at`, `source_last_event_at`, `source_sequence`,
+`source_gap_count`, `last_gap_at`, and `history_retention_days`. For example:
+
+```json
+{
+  "state": "ok",
+  "selected_homey_id": "selected-homey-id",
+  "last_attempt_at": "2026-12-20T20:00:03+00:00",
+  "last_success_at": "2026-12-20T20:00:03+00:00",
+  "last_error": null,
+  "database": "ready",
+  "observer_mode": "event-driven",
+  "last_event_received_at": "2026-12-20T20:00:03+00:00",
+  "source_last_event_at": "2026-12-20T20:00:02+00:00",
+  "source_sequence": 42,
+  "source_gap_count": 0,
+  "last_gap_at": null,
+  "history_retention_days": 90
+}
+```
+
+Example response shapes (values are illustrative):
+
+```json
+{
+  "items": [{
+    "homey_id": "selected-homey-id",
+    "device_id": "stable-device-id",
+    "observed_at": "2026-12-20T20:00:00+00:00",
+    "present": true,
+    "attributes": {"id": "stable-device-id", "name": "Lamp", "class": "light"},
+    "capabilities": {"onoff": true, "dim": 0.5}
+  }],
+  "total": 1,
+  "limit": 100,
+  "offset": 0
+}
+```
+
+```json
+{
+  "items": [{
+    "id": 123,
+    "observed_at": "2026-12-20T20:00:00+00:00",
+    "homey_id": "selected-homey-id",
+    "device_id": "stable-device-id",
+    "field": "capability.onoff",
+    "old_present": false,
+    "old_value": null,
+    "new_present": true,
+    "new_value": true,
+    "event_type": "initial"
+  }],
+  "total": 1,
+  "limit": 100,
+  "offset": 0
+}
+```
+
+`old_present` and `new_present` distinguish a missing field from a field
+whose JSON value is `null`.
+
+All three endpoints authorize either a signed-in dashboard session or a
+separately configured service bearer token. A service sends
+`Authorization: Bearer <ANALYSIS_API_TOKEN>` over the private HTTPS endpoint;
+the token is compared in constant time and is never returned by the API.
+There is no unauthenticated API mode. Do not send the bearer token in a URL.
+`devices` supports `homey_id`, `limit` (default 100, max 500), and `offset`
+(max 100000). `history` additionally supports `device_id`, `field`, `since`,
+and `until` (ISO-8601 timestamps with a timezone). Results are ordered
+deterministically; empty results return `items: []` and `total: 0`.
+Invalid filters return 400, denied access returns 401, and unavailable or
+uninitialized PostgreSQL returns 503 for data endpoints. Status remains
+available to authorized callers so database and observer failures are
+visible. Errors do not include upstream response bodies or credentials.
+
+Capability values and device metadata can reveal household routines. Restrict
+PostgreSQL access and backups, keep the bearer token only with trusted local
+services, and keep the app behind the private network/VPN boundary. The app
+does not infer occupancy and does not send observations to analytics or third-party
+services.
 
 ## Clean Raspberry Pi setup
 
-These steps assume a Debian-based Raspberry Pi OS, a `pi` user, Python 3.11 or
-newer, and a private home network or VPN. Adjust the username and paths if your
-Pi differs. The existing PostgreSQL database is not used or changed.
+These steps assume Debian-based Raspberry Pi OS, Python 3.11 or newer, and a
+private home network or VPN. Do not assume a `pi` account exists just because
+an example path is `/home/pi`. Choose the actual existing service user and
+group, verify them with `id -un`, `id -gn`, and `getent passwd <service-user>`,
+then substitute that user's real home directory in every path and systemd
+setting. The existing PostgreSQL database is not created, dropped, or replaced.
+`schema.sql` only creates observer tables/indexes and adds nullable event-stream
+columns to the existing observer current table; existing inventory and history
+are preserved. Connect only through the explicitly configured `DATABASE_URL`.
+
+### Migration from the earlier polling observer
+
+Before upgrading an existing deployment, make the normal operator-controlled
+backup of the existing database and token/config files. Stop the old Python
+service, update the application files without deleting the checkout or
+database, and apply the updated `schema.sql` as the existing database/schema
+owner. The SQL is idempotent and does not drop or rewrite existing
+`homey_observer_*` rows. Start the updated Python service, install the Homey
+app, and configure its separate inbound secret. The new event stream builds a
+reconciliation snapshot; it does not invent the transitions missed while the
+old poller was stopped. Existing history remains available until normal
+90-day retention removes entries older than the configured horizon.
 
 The resulting layout is:
 
 ```text
-/home/pi/projects/
+/home/<service-user>/projects/
 └── homeautomat/
     ├── .venv/                 # created on the Pi
     ├── app.py
@@ -61,7 +261,8 @@ The resulting layout is:
     ├── static/
     ├── templates/
     └── tests/
-/etc/homey-dashboard.env       # private credentials, outside the project
+/etc/homey-dashboard.env       # private configuration, outside the project
+/var/lib/homey-dashboard/      # private, persistent OAuth tokens and pgpass
 /etc/systemd/system/homey-dashboard.service
 /etc/caddy/Caddyfile           # existing Caddy configuration
 ```
@@ -72,39 +273,105 @@ On the Pi, install prerequisites and create the project directory:
 
 ```sh
 sudo apt update
-sudo apt install git python3 python3-venv python3-pip caddy
+sudo apt install git python3 python3-venv python3-pip postgresql-client caddy
 python3 --version  # must be 3.11 or newer
-mkdir -p /home/pi/projects
+id -un
+id -gn
+getent passwd actual-service-user
+mkdir -p "$HOME/projects"
 ```
+
+Run these commands as the selected service account so `$HOME` resolves to the
+right home directory. If you administer the Pi from a different account,
+substitute the service account's actual home path instead of assuming
+`/home/pi`.
 
 Configure the Pi's SSH access to GitHub, then clone the repository:
 
 ```sh
-git clone git@github.com:michelborgman/homeautomat.git /home/pi/projects/homeautomat
+git clone git@github.com:michelborgman/homeautomat.git "$HOME/projects/homeautomat"
 ```
 
 The clone requires the application changes to be committed and pushed to
-GitHub first. If `/home/pi/projects/homeautomat` already contains files, do
-not overwrite them; use the existing checkout or choose another directory.
+GitHub first. If `$HOME/projects/homeautomat` already contains files, do not
+overwrite them; use the existing checkout or choose another directory.
 
 On the Pi, create the virtual environment and install the app:
 
 ```sh
-cd /home/pi/projects/homeautomat
+cd "$HOME/projects/homeautomat"
 python3 -m venv .venv
 .venv/bin/python -m pip install -e .
 ```
 
-### 2. Configure credentials
+### 2. Prepare the observer tables and database role
 
-Create or edit `/etc/homey-dashboard.env` as root. If it already exists,
-preserve any values you need; do not overwrite it blindly.
+Use the existing `homeautomat` database and its actual host, port, and
+administrative account; this app never creates or deletes a database. Apply
+`schema.sql` as the database/schema owner. It is idempotent; it creates
+observer-owned tables/indexes and adds the new nullable stream columns:
 
 ```sh
-sudoedit /etc/homey-dashboard.env
+cd "$HOME/projects/homeautomat"
+psql -h 'your-db-host' -U 'schema-owner' -d homeautomat -f schema.sql
+```
+
+Create/use a dedicated runtime PostgreSQL role according to your local DBA
+policy. Grant it only `CONNECT` to the existing database, `USAGE` on the schema,
+and `SELECT, INSERT, UPDATE, DELETE` on these tables:
+`homey_observer_current`, `homey_observer_history`, and
+`homey_observer_status`, `homey_observer_streams`, `homey_observer_events`,
+and `homey_observer_gaps`. It also needs `USAGE, SELECT` on the
+`homey_observer_history_id_seq` and `homey_observer_gaps_id_seq` sequences. It
+does not need database creation, table creation, or access to unrelated tables. Use your existing PostgreSQL
+authentication policy; do not put a password in shell commands or command-line
+arguments. For example, after substituting the runtime role you choose:
+
+```sql
+GRANT CONNECT ON DATABASE homeautomat TO homey_observer_runtime;
+GRANT USAGE ON SCHEMA public TO homey_observer_runtime;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
+    homey_observer_current, homey_observer_history, homey_observer_status,
+    homey_observer_streams, homey_observer_events, homey_observer_gaps
+    TO homey_observer_runtime;
+GRANT USAGE, SELECT ON SEQUENCE
+    homey_observer_history_id_seq, homey_observer_gaps_id_seq
+    TO homey_observer_runtime;
+```
+
+### 3. Configure credentials and private state
+
+Create a service-owned token directory and a private runtime configuration file:
+
+```sh
+sudo install -d -o actual-service-user -g actual-service-group -m 700 /var/lib/homey-dashboard
+sudo touch /etc/homey-dashboard.env
 sudo chown root:root /etc/homey-dashboard.env
 sudo chmod 600 /etc/homey-dashboard.env
+sudoedit /etc/homey-dashboard.env
 ```
+
+If PostgreSQL uses a password, store it in a `PGPASSFILE` under the private
+service directory (mode 600, owned by the selected service user), not in shell history or the
+command line. Use the actual host, port, database, and runtime role in that
+file. Configure the `DATABASE_URL` with the host and runtime role, omitting a
+password so libpq obtains it from `PGPASSFILE`.
+
+For example, create/edit the file with a private editor; its line format is
+`host:port:database:runtime-role:password` (escape `:` and `\` per libpq rules):
+
+Edit the file without replacing any existing entries, then restrict ownership
+and permissions:
+
+```sh
+sudo touch /var/lib/homey-dashboard/pgpass
+sudo chown actual-service-user:actual-service-group /var/lib/homey-dashboard/pgpass
+sudo chmod 600 /var/lib/homey-dashboard/pgpass
+sudoedit /var/lib/homey-dashboard/pgpass
+```
+
+Replace `actual-service-user` and `actual-service-group` above with the
+existing account and group selected for this service.
 
 Add these entries, replacing the placeholders with your own values:
 
@@ -113,6 +380,11 @@ APP_SECRET_KEY=replace-with-a-random-secret
 HOMEY_CLIENT_ID=replace-with-your-client-id
 HOMEY_CLIENT_SECRET=replace-with-your-client-secret
 HOMEY_REDIRECT_URI=https://rpisuperbrain.borgmannen.org/oauth/homey/callback
+HOMEY_TOKEN_FILE=/var/lib/homey-dashboard/homey-tokens.json
+DATABASE_URL=postgresql://<runtime-role>@<database-host>:5432/homeautomat
+ANALYSIS_API_TOKEN=replace-with-a-random-private-bearer-token
+HOMEY_INGEST_TOKEN=replace-with-a-different-random-private-bearer-token
+HISTORY_RETENTION_DAYS=90
 ```
 
 Generate a random `APP_SECRET_KEY` with
@@ -121,13 +393,27 @@ the file. Keep the output private. For values requiring spaces or special
 characters, use the quoting rules in `man systemd.exec` under
 `EnvironmentFile=`. Never commit or share the credentials or authorization code.
 
+Generate `ANALYSIS_API_TOKEN` using the same private-output procedure and
+configure it in the root-owned environment file. Generate a second,
+independent `HOMEY_INGEST_TOKEN` for the Homey SDK sender; never reuse or
+expose the analysis API token to the Homey app or browser. Both bearer tokens
+must be at least 32 characters and are sent only in Authorization headers. A
+local service client must keep its analysis token private. OAuth
+access/refresh tokens are instead stored atomically in
+`/var/lib/homey-dashboard/homey-tokens.json` with owner-only permissions. They
+survive process restarts; refresh-token rotation is persisted before continued
+use. Back up or remove this token file only through the service owner's
+controlled maintenance procedure.
+
 The callback must exactly match the HTTPS URL registered in Homey Developer
 Tools. The app requires HTTPS and does not construct the callback from proxy
 headers.
 
-### 3. Run the application as a service
+### 4. Run the application as a service
 
 Create `/etc/systemd/system/homey-dashboard.service` with `sudoedit`:
+replace every `actual-service-user` placeholder with the selected account's
+actual name and home directory before enabling the unit.
 
 ```ini
 [Unit]
@@ -136,16 +422,19 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-User=pi
-WorkingDirectory=/home/pi/projects/homeautomat
+User=actual-service-user
+Group=actual-service-group
+WorkingDirectory=/home/actual-service-user/projects/homeautomat
 EnvironmentFile=/etc/homey-dashboard.env
+Environment=PGPASSFILE=/var/lib/homey-dashboard/pgpass
 Environment=APP_HOST=127.0.0.1
 Environment=APP_PORT=8080
-ExecStart=/home/pi/projects/homeautomat/.venv/bin/python /home/pi/projects/homeautomat/app.py
+ExecStart=/home/actual-service-user/projects/homeautomat/.venv/bin/python /home/actual-service-user/projects/homeautomat/app.py
 Restart=on-failure
 UMask=0077
 NoNewPrivileges=true
 ProtectSystem=strict
+ReadWritePaths=/var/lib/homey-dashboard
 
 [Install]
 WantedBy=multi-user.target
@@ -164,7 +453,7 @@ After changing credentials, restart with
 development server; keep it on loopback behind the private proxy, not exposed
 directly to the internet.
 
-### 4. Configure HTTPS with Caddy
+### 5. Configure HTTPS with Caddy
 
 Keep the existing `/etc/caddy/Caddyfile` content. If the following site block
 is not already present, append it:
@@ -201,27 +490,66 @@ callback through that boundary. Do not enable arbitrary `X-Forwarded-*` header
 trust. Configure any proxy access logs to omit query strings so authorization
 codes and state are not logged.
 
-### 5. Verify
+### 6. Install the local Homey Pro observer
+
+The observer requires Homey firmware 12.9.0 or newer, which runs apps on
+Node.js 22; its pinned `homey-api` dependency requires Node.js 22 or newer.
+On a development computer with Node.js 24+ and the Homey CLI, use the app
+directory from this checkout. Install dependencies and validate the local app,
+then select the intended Homey Pro and run `homey app install`:
+
+```sh
+cd homey-app
+npm install
+homey app validate --level debug
+homey app install
+```
+
+The local build uses Homey's `debug` validation level, which does not require
+app-store images. The included small (250 x 175) and large (500 x 350) images
+meet the App Store's size requirements; publication also requires additional
+store metadata and review.
+
+`homey app install` installs the development app on the selected Homey Pro;
+it does not publish to the App Store. This command has **not** been run as
+part of this change. In the app's settings, enter
+`https://rpisuperbrain.borgmannen.org/api/v1/observer/events`, the dedicated
+`HOMEY_INGEST_TOKEN`, and (if needed) the Caddy internal root **certificate**
+only. Keep TLS verification enabled. Do not copy the Caddy private key, put
+the secret in the URL, or send observations to an endpoint outside the trusted
+LAN/VPN. The app asks for broad API permission; its code is read-only.
+
+### 7. Verify
 
 Open `https://rpisuperbrain.borgmannen.org`, sign in with Homey and check the
-device list. A `502` from Caddy usually means the application is not reachable
+device list and observer status. The Homey app settings show its sender-side
+queue, last acknowledgement, errors, and overflow. If the account has several
+Homeys, choose one explicitly for the existing browser sign-in. Check that
+`/api/v1/status` reports committed event time and source sequence. A `502`
+from Caddy usually means the application is not reachable
 on port 8080; check the service status above. A certificate warning means the
 client does not trust the local CA or the hostname does not match.
 
-The provider contract has not yet been verified against a live Homey account.
-Confirm the read-only permission and that the Pi can resolve and reach Homey's
-secure local URL. If Homey denies access, check its client permissions.
+The SDK event methods and event names are checked against Homey's official
+Apps SDK/API references, and automated tests use fake SDK emitters and local
+HTTP/TLS servers. No real Homey, Pi, or existing database was contacted. Verify
+the app's broad permission, local network reachability, internal CA trust, and
+receiver secret on the actual Homey before relying on it; an app stopped or
+disconnected cannot capture events from that period.
 
-Tokens and OAuth state are stored only in process memory. Restarting the app
-requires signing in again; run a single app process because multiple workers do
-not share sessions. The session cookie is `Secure`, `HttpOnly`, and
-`SameSite=Lax`, so plain HTTP cannot complete the registered OAuth flow.
+Browser OAuth state remains process-local, short-lived, and one-use; run one
+Python app process because the browser session/auth registry is
+process-local. The cookie is `Secure`, `HttpOnly`, and `SameSite=Lax`, so plain
+HTTP cannot complete the registered OAuth flow. After a Python process restart
+the dashboard may require browser sign-in again; the Homey SDK outbox and its
+source identity live separately in Homey app settings.
 
 ## Local development and tests
 
 From the project directory, create a Python 3.11+ virtual environment and
-install the app as in step 1. Supply the four environment variables from step
-2 privately, then run `.venv/bin/python app.py`. The default bind address is
+install the app as in step 1. Supply the private configuration from step 3,
+including the token path, database URL, and bearer token, then run
+`.venv/bin/python app.py`. The default bind address is
 `127.0.0.1:8080`; use the registered HTTPS endpoint and secured proxy to test
 sign-in.
 
@@ -229,6 +557,13 @@ Run the focused tests with:
 
 ```sh
 .venv/bin/python -m unittest discover -s tests -v
+cd homey-app && npm test
 ```
 
-Tests use a local fake HTTP server and do not contact Homey or Athom Cloud.
+Python tests use a local fake Homey HTTP server; Node tests use fake SDK
+emitters and local HTTP/TLS receivers. They do not contact Homey or Athom
+Cloud.
+The PostgreSQL change-history, retention, recovery, and API-payload tests need a
+disposable isolated PostgreSQL database with `schema.sql` applied. Set
+`HOMEY_TEST_DATABASE_URL` (using private libpq credentials as needed) only for
+that test database; never point it at the production or existing live database.
