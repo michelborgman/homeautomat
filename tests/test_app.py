@@ -71,6 +71,9 @@ class FakeHomeyServer:
                         return
                     fields = parse_qs(body)
                     if fields.get("grant_type") == ["authorization_code"]:
+                        if set(fields) != {"grant_type", "code"} or not fields["code"][0]:
+                            self._respond(400, {"error": "invalid_request"})
+                            return
                         if owner.token_responses:
                             self._respond(200, owner.token_responses.pop(0))
                         else:
@@ -220,7 +223,8 @@ class HomeyDashboardTests(unittest.TestCase):
         self.assertIn("HttpOnly", cookie)
         self.assertIn("SameSite=Lax", cookie)
         authorization = parse_qs(urlsplit(login.location).query)
-        self.assertEqual(authorization["authorization_type"], ["code"])
+        self.assertEqual(authorization["response_type"], ["code"])
+        self.assertNotIn("authorization_type", authorization)
         self.assertEqual(authorization["client_id"], ["test-client-id"])
         self.assertEqual(authorization["redirect_uri"], [f"https://dashboard.example{CALLBACK_PATH}"])
 
@@ -272,7 +276,7 @@ class HomeyDashboardTests(unittest.TestCase):
         )
         self.assertEqual(
             parse_qs(token_request["body"]),
-            {"grant_type": ["authorization_code"], "authorization_code": ["fake-code"]},
+            {"grant_type": ["authorization_code"], "code": ["fake-code"]},
         )
         delegation_request = self.fake.records(method="POST", path="/delegation/token")[0]
         self.assertEqual(parse_qs(delegation_request["query"]), {"audience": ["homey"]})

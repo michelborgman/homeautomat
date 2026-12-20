@@ -116,7 +116,7 @@ class HomeyClient:
 
     def authorization_url(self, client_id: str, redirect_uri: str, state: str) -> str:
         params = urlencode({
-            'authorization_type': 'code',
+            'response_type': 'code',
             'client_id': client_id,
             'redirect_uri': redirect_uri,
             'state': state,
@@ -128,7 +128,7 @@ class HomeyClient:
             "POST",
             f"{self.api_base_url}{TOKEN_PATH}",
             auth=(client_id, client_secret),
-            data={"grant_type": "authorization_code", "authorization_code": code},
+            data={"grant_type": "authorization_code", "code": code},
         )
         return self._parse_tokens(response, previous_refresh_token=None)
 

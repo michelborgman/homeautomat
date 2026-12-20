@@ -7,13 +7,14 @@ Homey Pro remains in control of automations and devices.
 
 ## Homey API contract and permissions
 
-The implementation follows Homey's [HTTP specification](https://api.developer.homey.app/http-and-socket.io/http-specification.md):
+The implementation uses Homey's [HTTP specification](https://api.developer.homey.app/http-and-socket.io/http-specification.md)
+and [official API client](https://unpkg.com/homey-api@3.21.3/lib/AthomCloudAPI.js):
 
 - Authorization uses `https://api.athom.com/oauth2/authorise` with
-  `authorization_type=code`, `client_id`, `redirect_uri`, and `state`.
+  `response_type=code`, `client_id`, `redirect_uri`, and `state`.
 - The callback exchanges the one-time authorization code at
   `/oauth2/token` with HTTP Basic client authentication and
-  `grant_type=authorization_code`.
+  `grant_type=authorization_code` and `code`.
 - Expiring access tokens are refreshed at `/oauth2/token` with
   `grant_type=refresh_token`; a rotated refresh token replaces the old one.
 - Account discovery uses `GET /user/me`; a Homey session requires a
@@ -22,6 +23,9 @@ The implementation follows Homey's [HTTP specification](https://api.developer.ho
 - Device listing uses `GET /api/manager/devices/device`. The documented
   response is an object keyed by device ID; device fields include `name`,
   `class`, `available`, and `ready`.
+
+The HTTP specification currently names the authorization and token-code
+parameters differently; this app uses the names in Homey's API client.
 
 The device-read scope is `homey.device.readonly`. Homey's published HTTP spec
 identifies that required scope, but does not document how a developer selects
