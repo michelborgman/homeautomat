@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Homey devices</title>
+    <style>
+      body { font: 1rem/1.5 system-ui, sans-serif; margin: 2rem auto; max-width: 62rem; padding: 0 1rem; color: #17202a; }
+      header, .actions, .device { align-items: center; display: flex; gap: 1rem; justify-content: space-between; }
+      .device { border-bottom: 1px solid #d5d8dc; padding: .8rem 0; }
+      .muted { color: #566573; }
+      .error { background: #fce4e4; border: 1px solid #c0392b; padding: .75rem; }
+      button, .button { background: #164e8a; border: 0; border-radius: .25rem; color: white; cursor: pointer; display: inline-block; padding: .55rem .85rem; text-decoration: none; }
+      select { padding: .4rem; }
+      form { margin: 0; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Homey devices</h1>
+      {% if authenticated %}
+        <form action="{{ url_for('logout') }}" method="post">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button type="submit">Sign out</button>
+        </form>
+      {% endif %}
+    </header>
+
+    {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+
+    {% if not authenticated %}
+      <p class="muted">Sign in with Homey to view devices. This dashboard does not control devices.</p>
+      <a class="button" href="{{ url_for('login') }}">Sign in with Homey</a>
+    {% elif not homeys %}
+      <p>No Homeys are associated with this Homey account.</p>
+      <a class="button" data-refresh href="{{ url_for('dashboard') }}">Refresh</a>
+    {% elif homeys|length > 1 and not selected_homey %}
+      <p>Select which Homey to view. None is selected automatically when your account has multiple Homeys.</p>
+      <form action="{{ url_for('select_homey') }}" method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <label for="homey_id">Homey</label>
+        <select id="homey_id" name="homey_id" required>
+          {% for homey in homeys %}
+            <option value="{{ homey.id }}">{{ homey.name }}</option>
+          {% endfor %}
+        </select>
+        <button type="submit">View devices</button>
+      </form>
+    {% elif selected_homey %}
+      <div class="actions">
+        <p>Devices in <strong>{{ selected_homey.name }}</strong></p>
+        <a class="button" data-refresh href="{{ url_for('dashboard') }}">Refresh</a>
+      </div>
+      {% if devices is not none %}
+        {% if devices %}
+          {% for device in devices %}
+            <article class="device">
+              <div>
+                <strong>{{ device.name }}</strong>
+                <div class="muted">{{ device.device_class }}</div>
+              </div>
+              <div>
+                <span>Available: {{ "Yes" if device.available else "No" if device.available is sameas false else "Unknown" }}</span>
+                <span> · Ready: {{ "Yes" if device.ready else "No" if device.ready is sameas false else "Unknown" }}</span>
+              </div>
+            </article>
+          {% endfor %}
+        {% else %}
+          <p>No devices were returned for this Homey.</p>
+        {% endif %}
+      {% endif %}
+    {% endif %}
+    <script src="{{ url_for('static', filename='dashboard.js') }}" defer></script>
+  </body>
+</html>

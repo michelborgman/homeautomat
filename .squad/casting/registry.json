@@ -1,0 +1,59 @@
+{
+  "schema": "squad-agent-provenance/v1",
+  "schema_version": 1,
+  "revision": 2,
+  "generated_at": "2026-12-20T13:35:21.226+01:00",
+  "agents": {
+    "architect": {
+      "display_name": "Architect",
+      "persistent_name": "Architect",
+      "role": "Architecture & Platform",
+      "universe": "descriptive",
+      "status": "active",
+      "created_at": "2026-12-20T13:35:21.226+01:00",
+      "updated_at": "2026-12-20T13:35:21.226+01:00",
+      "legacy_named": false
+    },
+    "integrations": {
+      "display_name": "Integrations",
+      "persistent_name": "Integrations",
+      "role": "Backend & Integrations",
+      "universe": "descriptive",
+      "status": "active",
+      "created_at": "2026-12-20T13:35:21.226+01:00",
+      "updated_at": "2026-12-20T13:35:21.226+01:00",
+      "legacy_named": false
+    },
+    "intelligence": {
+      "display_name": "Intelligence",
+      "persistent_name": "Intelligence",
+      "role": "Data & Recommendations",
+      "universe": "descriptive",
+      "status": "active",
+      "created_at": "2026-12-20T13:35:21.226+01:00",
+      "updated_at": "2026-12-20T13:35:21.226+01:00",
+      "legacy_named": false
+    },
+    "experience": {
+      "display_name": "Experience",
+      "persistent_name": "Experience",
+      "role": "Frontend & UX",
+      "universe": "descriptive",
+      "status": "active",
+      "created_at": "2026-12-20T13:35:21.226+01:00",
+      "updated_at": "2026-12-20T13:35:21.226+01:00",
+      "legacy_named": false
+    },
+    "quality": {
+      "display_name": "Quality",
+      "persistent_name": "Quality",
+      "role": "Quality, Reliability & Privacy",
+      "universe": "descriptive",
+      "status": "active",
+      "created_at": "2026-12-20T13:35:21.226+01:00",
+      "updated_at": "2026-12-20T13:35:21.226+01:00",
+      "legacy_named": false
+    }
+  },
+  "transaction_id": "6efe3643-4605-45b6-a5ff-77a49f39a649"
+}

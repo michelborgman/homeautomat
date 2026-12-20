@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "homey-readonly-dashboard"
+version = "0.1.0"
+description = "A local-first read-only Homey device dashboard"
+requires-python = ">=3.11"
+dependencies = [
+    "Flask>=3.0,<4",
+    "requests>=2.31,<3",
+]
+
+[tool.setuptools]
+py-modules = ["app"]
