@@ -10,7 +10,8 @@ requires-python = ">=3.11"
 dependencies = [
     "Flask>=3.0,<4",
     "requests>=2.31,<3",
+    "psycopg[binary]>=3.1,<4",
 ]
 
 [tool.setuptools]
-py-modules = ["app"]
+py-modules = ["app", "intelligence"]

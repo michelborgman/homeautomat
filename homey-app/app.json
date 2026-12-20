@@ -1,0 +1,24 @@
+{
+  "id": "com.borgmannen.homeautomat-observer",
+  "version": "1.0.0",
+  "compatibility": ">=12.9.0",
+  "sdk": 3,
+  "runtime": "nodejs",
+  "platforms": ["local"],
+  "name": {
+    "en": "Homeautomat Observer"
+  },
+  "description": {
+    "en": "Read-only event-driven device observation for a private Homey Pro."
+  },
+  "category": "tools",
+  "brandColor": "#0C2B52",
+  "permissions": ["homey:manager:api"],
+  "images": {
+    "small": "/assets/small.png",
+    "large": "/assets/large.png"
+  },
+  "author": {
+    "name": "Borgman"
+  }
+}

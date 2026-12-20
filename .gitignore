@@ -19,3 +19,10 @@ dist/
 .env
 .env.*
 !.env.example
+tests/.runtime/
+homey-app/node_modules/
+homey-app/env.json
+homey-app/.homeybuild/
+homey-app/test/.runtime-tls/
+
+.DS_Store

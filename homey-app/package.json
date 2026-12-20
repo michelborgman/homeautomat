@@ -1,0 +1,12 @@
+{
+  "name": "homeautomat-homey-observer",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Homey Pro Apps SDK v3 event observer",
+  "dependencies": {
+    "homey-api": "3.21.3"
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}
