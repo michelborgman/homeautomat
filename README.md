@@ -225,6 +225,31 @@ services, and keep the app behind the private network/VPN boundary. The app
 does not infer occupancy and does not send observations to analytics or third-party
 services.
 
+## Grafana dashboard
+
+The [Household insights dashboard](grafana/homey-household-insights.json) is a
+portable Grafana 11 export. In Grafana, choose **Dashboards → New → Import**,
+upload the JSON, and select the PostgreSQL data source for the observer
+database. The export retains the dashboard UID: importing it into a Grafana
+instance that already has that UID may replace the existing dashboard. Choose
+a different UID when importing a separate copy.
+
+The data-source role needs `CONNECT` to the database, `USAGE` on the `public`
+schema, and `SELECT` on `homey_observer_current`, `homey_observer_history`,
+`homey_observer_streams`, and `homey_observer_gaps`. No write permission or
+credentials in the dashboard are needed.
+
+The dashboard defaults to 30 days and uses Europe/Amsterdam for hourly
+patterns; its timezone filter can be changed. With one recorded Homey, the
+Homey filter displays the configured friendly label in its query. If multiple
+Homeys are recorded, it falls back to their IDs to avoid assigning the wrong
+name; edit the query to provide labels for those Homeys. Activity counts are observed
+capability changes, not energy use. Power peaks are individual observed
+readings, not total consumption. Gaps interrupt inferred device states, and
+the state timeline shows up to 12 recently observed device/capability pairs;
+use the device filter to focus on others. It does not create AI recommendations
+or control devices.
+
 ## Clean Raspberry Pi setup
 
 These steps assume Debian-based Raspberry Pi OS, Python 3.11 or newer, and a
