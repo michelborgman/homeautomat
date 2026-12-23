@@ -266,6 +266,10 @@ class HomeyDashboardTests(unittest.TestCase):
                 "DATABASE_URL": os.environ.get("HOMEY_TEST_DATABASE_URL"),
                 "ANALYSIS_API_TOKEN": ANALYSIS_TOKEN,
                 "HOMEY_INGEST_TOKEN": INGEST_TOKEN,
+                "GOOGLE_CLIENT_ID": None,
+                "GOOGLE_CLIENT_SECRET": None,
+                "GOOGLE_REDIRECT_URI": None,
+                "GOOGLE_CALENDAR_TOKEN_FILE": None,
                 "START_MAINTENANCE": False,
                 "ATHOM_API_BASE_URL": self.fake.base_url,
             }
@@ -286,6 +290,136 @@ class HomeyDashboardTests(unittest.TestCase):
             f"{CALLBACK_PATH}?state={state}&code={code}",
             base_url="https://dashboard.example",
         )
+
+    def test_play_browsed_music_requires_auth_and_csrf(self):
+        body = {"location": "spotify/mytracks", "uri": "spotify:track:1", "service": "spop", "type": "song"}
+        endpoint = "/api/v1/controller/volumio/play"
+        self.assertEqual(self.client.post(endpoint, json=body, base_url="https://dashboard.example").status_code, 401)
+        _login, state = self.begin_login()
+        self.complete_login(state)
+
+        class FakePlayer:
+            calls = []
+
+            def play_from_browse(self, *args):
+                self.calls.append(args)
+
+        player = FakePlayer()
+        self.app.extensions["volumio_client"] = player
+        self.assertEqual(self.client.post(endpoint, json=body, base_url="https://dashboard.example").status_code, 400)
+        self.assertEqual(player.calls, [])
+        self.client.get("/controller", base_url="https://dashboard.example")
+        with self.client.session_transaction(base_url="https://dashboard.example") as browser:
+            csrf = browser["csrf_token"]
+        response = self.client.post(endpoint, json=body, headers={"X-CSRF-Token": csrf}, base_url="https://dashboard.example")
+        self.assertEqual(response.get_json(), {"accepted": True})
+        self.assertEqual(player.calls, [("spotify/mytracks", "spotify:track:1", "spop", "song")])
+
+    def test_controller_registers_separate_homey_control_routes(self):
+        self.app.config["HOMEY_CONTROL_CLIENT_ID"] = None
+        self.assertEqual(self.client.get("/homey-control/status", base_url="https://dashboard.example").status_code, 401)
+        _login, state = self.begin_login()
+        self.complete_login(state)
+        response = self.client.get("/homey-control/status", base_url="https://dashboard.example")
+        self.assertEqual(response.get_json(), {"status": "setup_required"})
+        page = self.client.get("/controller", base_url="https://dashboard.example")
+        self.assertIn(b"homey-control.js", page.data)
+        endpoint = "/homey-control/connect"
+        self.assertEqual(self.client.post(endpoint, json={}, base_url="https://dashboard.example").status_code, 403)
+        with self.client.session_transaction(base_url="https://dashboard.example") as browser:
+            csrf = browser["csrf_token"]
+        response = self.client.post(endpoint, json={}, headers={"X-CSRF-Token": csrf}, base_url="https://dashboard.example")
+        self.assertEqual(response.status_code, 503)
+
+    def test_controller_registers_google_calendar_routes(self):
+        endpoint = "/api/v1/controller/calendar/status"
+        self.assertEqual(self.client.get(endpoint, base_url="https://dashboard.example").status_code, 401)
+        _login, state = self.begin_login()
+        self.complete_login(state)
+        response = self.client.get(endpoint, base_url="https://dashboard.example")
+        self.assertTrue(response.get_json()["setup_needed"])
+        self.assertFalse(response.get_json()["connected"])
+        page = self.client.get("/controller", base_url="https://dashboard.example")
+        self.assertIn(b"calendar.js", page.data)
+        endpoint = "/api/v1/controller/calendar/authorize"
+        self.assertEqual(self.client.post(endpoint, base_url="https://dashboard.example").status_code, 400)
+        with self.client.session_transaction(base_url="https://dashboard.example") as browser:
+            csrf = browser["csrf_token"]
+        response = self.client.post(endpoint, headers={"X-CSRF-Token": csrf}, base_url="https://dashboard.example")
+        self.assertEqual(response.status_code, 503)
+
+    def test_controller_layout_requires_browser_auth_and_csrf_and_is_persisted(self):
+        anonymous = self.client.put(
+            "/api/v1/controller/layout",
+            json={"version": 1, "blocks": []},
+            base_url="https://dashboard.example",
+        )
+        self.assertEqual(anonymous.status_code, 401)
+
+        _login, state = self.begin_login()
+        self.assertEqual(self.complete_login(state).status_code, 302)
+        refused_command = self.client.post(
+            "/api/v1/controller/volumio/command",
+            json={"command": "toggle"},
+            base_url="https://dashboard.example",
+        )
+        self.assertEqual(refused_command.status_code, 400)
+
+        class MemoryLayoutRepository:
+            layout = None
+
+            def controller_layout(self):
+                return self.layout
+
+            def save_controller_layout(self, layout):
+                self.layout = layout
+
+        repository = MemoryLayoutRepository()
+        self.app.extensions["homey_repository"] = repository
+        page = self.client.get("/controller", base_url="https://dashboard.example")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b"Arrange your home", page.data)
+        self.assertIn(b"Calendar access is not connected", page.data)
+        self.assertNotIn(b"movie", page.data.lower())
+
+        layout = {
+            "version": 1,
+            "blocks": [{"id": "weather", "type": "weather", "size": "wide"}],
+        }
+        rejected = self.client.put(
+            "/api/v1/controller/layout",
+            json=layout,
+            base_url="https://dashboard.example",
+        )
+        self.assertEqual(rejected.status_code, 400)
+        self.assertIsNone(repository.layout)
+        with self.client.session_transaction(base_url="https://dashboard.example") as browser:
+            csrf = browser["csrf_token"]
+        saved = self.client.put(
+            "/api/v1/controller/layout",
+            json=layout,
+            headers={"X-CSRF-Token": csrf},
+            base_url="https://dashboard.example",
+        )
+        self.assertEqual(saved.status_code, 200)
+        self.assertEqual(repository.layout, layout)
+        self.assertEqual(
+            self.client.get(
+                "/api/v1/controller/layout",
+                base_url="https://dashboard.example",
+            ).get_json(),
+            layout,
+        )
+        invalid = self.client.put(
+            "/api/v1/controller/layout",
+            json={"version": 1, "blocks": [
+                {"id": "bad", "type": "flows", "size": "wide"}
+            ]},
+            headers={"X-CSRF-Token": csrf},
+            base_url="https://dashboard.example",
+        )
+        self.assertEqual(invalid.status_code, 400)
+        self.assertEqual(repository.layout, layout)
 
     def test_oauth_discovery_delegation_and_readonly_devices(self):
         login, state = self.begin_login()
@@ -314,6 +448,7 @@ class HomeyDashboardTests(unittest.TestCase):
         self.assertEqual(dashboard.headers["X-Frame-Options"], "DENY")
         self.assertEqual(dashboard.headers["Referrer-Policy"], "no-referrer")
         self.assertIn("script-src 'self'", dashboard.headers["Content-Security-Policy"])
+        self.assertIn("style-src 'self' 'unsafe-inline'", dashboard.headers["Content-Security-Policy"])
         self.assertIn(b"data-refresh", dashboard.data)
         refresh_script = self.client.get(
             "/static/dashboard.js", base_url="https://dashboard.example"

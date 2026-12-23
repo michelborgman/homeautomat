@@ -1,12 +1,13 @@
-# Homey read-only device dashboard
+# Household home controller and Homey observer
 
 This project keeps the existing Flask dashboard, Homey browser sign-in,
 authenticated analysis API, and PostgreSQL history, and adds a local Homey Pro
 Apps SDK v3 observer. The Homey app subscribes to documented device and
 capability events and sends ordered observations to the Python receiver over
-private HTTPS. It does not periodically poll Homey or send device-control actions;
-Homey Pro remains in control of automations and devices. Opening or manually
-refreshing the existing dashboard still performs its on-demand Homey read.
+private HTTPS. The observer does not periodically poll Homey or send
+device-control actions; Homey Pro remains in control of automations and devices.
+Opening or manually refreshing the existing read-only device dashboard still
+performs its on-demand Homey read.
 
 ## Homey API contract and permissions
 
@@ -87,6 +88,73 @@ selection remain separate from the Homey SDK app's sender secret. Signing out
 ends only the browser session. To change the dashboard's connected account,
 stop the Python service and remove its private OAuth token file before signing
 in again; this does not remove the Homey app or its outbox.
+
+## Household controller dashboard
+
+The separate `/controller` page is a touch-first home overview. It includes a
+shared, editable card layout stored in PostgreSQL, a read-only Buienradar
+weather card, and Volumio status, browsing, and explicit playback buttons.
+The layout supports Weather, Calendar, Homey, Music, and Insights blocks; it
+does not add movie suggestions. The existing `/` device view, observer API,
+and Grafana dashboard are unchanged.
+
+Apply the updated `schema.sql` before using the shared layout. This adds the
+app-owned `home_controller_layout` singleton row; every browser viewing this
+service reads and updates the same layout. Layout writes require the signed-in
+browser session and its CSRF token. With `DATABASE_URL` unset or the migration
+not applied, the page reports that shared layout storage is unavailable rather
+than saving a per-browser or per-process substitute.
+
+Weather defaults to Blokzijl (latitude `52.726`, longitude `5.965`) and reads
+only the fixed HTTPS Buienradar feed. Set `BUIENRADAR_LATITUDE` and
+`BUIENRADAR_LONGITUDE` to choose another location; these are numeric
+coordinates, never a caller-provided URL.
+
+To enable Volumio, set `VOLUMIO_BASE_URL` to the server's root URL, for example
+`http://192.168.1.25` or a privately resolved LAN hostname. The app rejects
+URLs with credentials, paths, query strings, redirects, or public DNS
+addresses; HTTP uses the default port only. Requests have a short timeout and
+do not use ambient proxy settings. The dashboard can show player state, browse
+Volumio navigation, and send the documented play/pause/toggle/stop/previous/
+next commands only after a user presses a control. The explicit **Play**
+action sends the selected Spotify or Qobuz item to Volumio's `addPlay`
+endpoint, which starts playback without clearing the current queue. The server verifies that the item
+is still in the selected browse listing before sending it; a timeout may mean
+playback started even though the response was lost. Qobuz and Spotify listings depend on
+the installed Volumio plugins and their own authorization; the dashboard does
+not ask for a second Spotify login.
+
+The existing Homey OAuth path remains read-only. To enable Homey controls,
+create a **separate** Homey OAuth application with `homey.device.readonly`,
+`homey.device.control`, `homey.flow.readonly`, and `homey.flow.start`
+permissions. Configure `HOMEY_CONTROL_CLIENT_ID`,
+`HOMEY_CONTROL_CLIENT_SECRET`, and `HOMEY_CONTROL_REDIRECT_URI` (an HTTPS URL
+ending in `/homey-control/callback`). Control credentials, temporary login
+state, and shared favorites are stored in the existing `DATABASE_URL`
+PostgreSQL database. The access and refresh tokens are stored unencrypted:
+restrict the control tables and database backups to trusted administrators
+and the application role. Do not grant Grafana or other readers access.
+Configure the exact callback URL in the Homey developer app.
+Sign in to the dashboard with the same Homey account, select the Homey, and
+use **Connect controls**. Choose shared favorites explicitly before operating
+them. Only selected lights and sockets with supported capabilities and selected
+manually triggerable Flows can be controlled. Do not log OAuth callback query
+strings in a reverse proxy or other access logs.
+
+For Google Calendar, enable the Google Calendar API and configure a Google
+OAuth web application with the exact callback URI ending in
+`/oauth/google/callback`. Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`,
+`GOOGLE_REDIRECT_URI`, and `GOOGLE_CALENDAR_TOKEN_FILE`. The token file must
+be an absolute path outside the application source, in an existing
+service-owned directory with permissions `0700`. Keep it separate from the
+Homey credential stores; it contains sensitive OAuth credentials.
+Configure Google's consent screen and test users as required by your Google
+project, then use **Connect Google Calendar (read-only)** and choose the
+calendars to share on the dashboard. Selected events are visible to signed-in
+dashboard users and cover the next seven days, up to 50 events. Disconnecting
+removes the local credentials; revoke the grant in your Google account if
+desired. No occupancy is inferred from calendar events. Do not log callback
+query strings in a reverse proxy or other access logs.
 
 ## Collected data and analysis API
 
@@ -234,10 +302,11 @@ database. The export retains the dashboard UID: importing it into a Grafana
 instance that already has that UID may replace the existing dashboard. Choose
 a different UID when importing a separate copy.
 
-The data-source role needs `CONNECT` to the database, `USAGE` on the `public`
-schema, and `SELECT` on `homey_observer_current`, `homey_observer_history`,
-`homey_observer_streams`, and `homey_observer_gaps`. No write permission or
-credentials in the dashboard are needed.
+Use the `homeautomat_read` PostgreSQL role for the Grafana data source. It needs
+`CONNECT` to the database, `USAGE` on the `public` schema, and `SELECT` on
+`homey_observer_current`, `homey_observer_history`, `homey_observer_streams`,
+and `homey_observer_gaps`. It must not be able to write or read controller
+tables. No credentials in the dashboard JSON are needed.
 
 The dashboard defaults to 30 days and uses Europe/Amsterdam for hourly
 patterns; its timezone filter can be changed. With one recorded Homey, the
@@ -258,9 +327,10 @@ an example path is `/home/pi`. Choose the actual existing service user and
 group, verify them with `id -un`, `id -gn`, and `getent passwd <service-user>`,
 then substitute that user's real home directory in every path and systemd
 setting. The existing PostgreSQL database is not created, dropped, or replaced.
-`schema.sql` only creates observer tables/indexes and adds nullable event-stream
-columns to the existing observer current table; existing inventory and history
-are preserved. Connect only through the explicitly configured `DATABASE_URL`.
+`schema.sql` creates observer and controller tables/indexes and adds nullable
+event-stream columns to the existing observer current table; existing inventory
+and history are preserved. Connect only through the explicitly configured
+`DATABASE_URL`.
 
 ### Migration from the earlier polling observer
 
@@ -341,27 +411,49 @@ cd "$HOME/projects/homeautomat"
 psql -h 'your-db-host' -U 'schema-owner' -d homeautomat -f schema.sql
 ```
 
-Create/use a dedicated runtime PostgreSQL role according to your local DBA
-policy. Grant it only `CONNECT` to the existing database, `USAGE` on the schema,
+Create/use the runtime PostgreSQL role `homeautomat` according to your local
+DBA policy. Grant it only `CONNECT` to the existing database, `USAGE` on the schema,
 and `SELECT, INSERT, UPDATE, DELETE` on these tables:
 `homey_observer_current`, `homey_observer_history`, and
 `homey_observer_status`, `homey_observer_streams`, `homey_observer_events`,
 and `homey_observer_gaps`. It also needs `USAGE, SELECT` on the
 `homey_observer_history_id_seq` and `homey_observer_gaps_id_seq` sequences. It
-does not need database creation, table creation, or access to unrelated tables. Use your existing PostgreSQL
+does not need database creation, table creation, or access to unrelated tables.
+For the controller, grant the same role access to `home_controller_layout`,
+`home_controller_homey_credentials`, `home_controller_homey_pending`, and
+`home_controller_homey_favorites`. The control credentials table contains unencrypted
+write-capable OAuth tokens. The migration revokes access from `PUBLIC`; review
+existing explicit and inherited grants and default privileges as well. A direct
+`REVOKE` cannot remove privileges inherited through another role or `PUBLIC`;
+ensure Grafana and other untrusted roles cannot access controller tables.
+Protect database backups accordingly. Use your existing PostgreSQL
 authentication policy; do not put a password in shell commands or command-line
-arguments. For example, after substituting the runtime role you choose:
+arguments. For the existing `homeautomat` database and roles:
 
 ```sql
-GRANT CONNECT ON DATABASE homeautomat TO homey_observer_runtime;
-GRANT USAGE ON SCHEMA public TO homey_observer_runtime;
+GRANT CONNECT ON DATABASE homeautomat TO homeautomat;
+GRANT USAGE ON SCHEMA public TO homeautomat;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
     homey_observer_current, homey_observer_history, homey_observer_status,
-    homey_observer_streams, homey_observer_events, homey_observer_gaps
-    TO homey_observer_runtime;
+    homey_observer_streams, homey_observer_events, homey_observer_gaps,
+    home_controller_layout, home_controller_homey_credentials,
+    home_controller_homey_pending, home_controller_homey_favorites
+    TO homeautomat;
 GRANT USAGE, SELECT ON SEQUENCE
     homey_observer_history_id_seq, homey_observer_gaps_id_seq
-    TO homey_observer_runtime;
+    TO homeautomat;
+
+GRANT CONNECT ON DATABASE homeautomat TO homeautomat_read;
+GRANT USAGE ON SCHEMA public TO homeautomat_read;
+REVOKE ALL ON TABLE
+    homey_observer_current, homey_observer_history, homey_observer_status,
+    homey_observer_streams, homey_observer_events, homey_observer_gaps,
+    home_controller_layout, home_controller_homey_credentials,
+    home_controller_homey_pending, home_controller_homey_favorites
+    FROM homeautomat_read;
+GRANT SELECT ON TABLE
+    homey_observer_current, homey_observer_history, homey_observer_streams,
+    homey_observer_gaps TO homeautomat_read;
 ```
 
 ### 3. Configure credentials and private state
@@ -390,7 +482,7 @@ HOMEY_CLIENT_ID=replace-with-your-client-id
 HOMEY_CLIENT_SECRET=replace-with-your-client-secret
 HOMEY_REDIRECT_URI=https://rpisuperbrain.borgmannen.org/oauth/homey/callback
 HOMEY_TOKEN_FILE=/var/lib/homey-dashboard/homey-tokens.json
-DATABASE_URL=postgresql://<runtime-role>@<database-host>:5432/homeautomat
+DATABASE_URL=postgresql://homeautomat@<database-host>:5432/homeautomat
 PGPASSWORD=replace-with-your-database-password
 ANALYSIS_API_TOKEN=replace-with-a-random-private-bearer-token
 HOMEY_INGEST_TOKEN=replace-with-a-different-random-private-bearer-token

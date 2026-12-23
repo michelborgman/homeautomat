@@ -1,0 +1,258 @@
+"""Provider clients and validation for the household controller."""
+
+from __future__ import annotations
+
+import ipaddress
+import re
+import socket
+from urllib.parse import urlsplit
+
+import requests
+
+
+WEATHER_URL = "https://data.buienradar.nl/2.0/feed/json"
+BLOCK_TYPES = {"weather", "calendar", "homey", "volumio", "grafana"}
+BLOCK_SIZES = {"small", "medium", "large", "wide"}
+_BLOCK_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
+_PLAYER_COMMANDS = {"play", "pause", "toggle", "stop", "prev", "next"}
+_PLAYABLE_TYPES = {"song", "song-with-favourites", "track", "playlist", "album", "folder", "folder-with-favourites"}
+_PLAYABLE_SERVICES = {"spop": "spotify:", "qobuz": "qobuz://"}
+
+
+class IntegrationUnavailable(Exception):
+    """A provider is unreachable or returned an unusable response."""
+
+
+class InvalidIntegrationInput(ValueError):
+    """A dashboard-provided value is outside the provider contract."""
+
+
+def validate_layout(value):
+    if not isinstance(value, dict) or set(value) != {"version", "blocks"}:
+        raise InvalidIntegrationInput("Layout must contain version and blocks.")
+    if value["version"] != 1 or not isinstance(value["blocks"], list):
+        raise InvalidIntegrationInput("Unsupported layout version.")
+    if len(value["blocks"]) > 12:
+        raise InvalidIntegrationInput("Layout can contain at most 12 blocks.")
+    blocks, seen, seen_types = [], set(), set()
+    for item in value["blocks"]:
+        if not isinstance(item, dict) or set(item) != {"id", "type", "size"}:
+            raise InvalidIntegrationInput("Each block needs id, type, and size.")
+        block_id, block_type, size = item["id"], item["type"], item["size"]
+        if (
+            not isinstance(block_id, str)
+            or not _BLOCK_ID.fullmatch(block_id)
+            or block_id in seen
+            or not isinstance(block_type, str)
+            or block_type not in BLOCK_TYPES
+            or block_type in seen_types
+            or not isinstance(size, str)
+            or size not in BLOCK_SIZES
+        ):
+            raise InvalidIntegrationInput("Layout contains an invalid block.")
+        seen.add(block_id)
+        seen_types.add(block_type)
+        blocks.append({"id": block_id, "type": block_type, "size": size})
+    return {"version": 1, "blocks": blocks}
+
+
+DEFAULT_LAYOUT = {
+    "version": 1,
+    "blocks": [
+        {"id": "weather", "type": "weather", "size": "medium"},
+        {"id": "calendar", "type": "calendar", "size": "large"},
+        {"id": "homey", "type": "homey", "size": "wide"},
+        {"id": "music", "type": "volumio", "size": "medium"},
+    ],
+}
+
+
+class BuienradarClient:
+    def __init__(self, *, timeout=6.0, http=None):
+        self.timeout = timeout
+        self.http = http or requests.Session()
+        self.http.trust_env = False
+
+    def current(self, latitude, longitude):
+        try:
+            response = self.http.get(
+                WEATHER_URL, timeout=self.timeout, allow_redirects=False
+            )
+            if response.is_redirect:
+                raise IntegrationUnavailable("Weather service redirected the request.")
+            response.raise_for_status()
+            payload = response.json()
+        except (requests.RequestException, ValueError):
+            raise IntegrationUnavailable("Weather service is unavailable.") from None
+        if not isinstance(payload, dict):
+            raise IntegrationUnavailable("Weather service returned invalid data.")
+        actual = payload.get("actual")
+        forecast = payload.get("forecast")
+        measurements = actual.get("stationmeasurements") if isinstance(actual, dict) else None
+        forecasts = forecast.get("fivedayforecast") if isinstance(forecast, dict) else None
+        if not isinstance(measurements, list) or not isinstance(forecasts, list):
+            raise IntegrationUnavailable("Weather service returned invalid data.")
+        stations = [
+            item
+            for item in measurements
+            if isinstance(item, dict)
+            and isinstance(item.get("lat"), (float, int))
+            and isinstance(item.get("lon"), (float, int))
+        ]
+        nearest = min(
+            stations,
+            key=lambda item: (item["lat"] - latitude) ** 2
+            + (item["lon"] - longitude) ** 2,
+            default=None,
+        )
+        return {
+            "station": nearest,
+            "forecast": [item for item in forecasts[:5] if isinstance(item, dict)],
+        }
+
+
+class VolumioClient:
+    """HTTP-only LAN client; the base URL is trusted server configuration."""
+
+    def __init__(self, base_url, *, timeout=4.0, http=None, resolve=True):
+        self.resolve = resolve
+        self.base_url = self._validated_base_url(base_url, resolve=resolve)
+        self.timeout = timeout
+        self.http = http or requests.Session()
+        self.http.trust_env = False
+
+    @staticmethod
+    def _validated_base_url(value, *, resolve):
+        try:
+            parsed = urlsplit(value)
+            host = parsed.hostname
+            port = parsed.port
+        except (TypeError, ValueError):
+            raise InvalidIntegrationInput("Volumio address is invalid.") from None
+        if (
+            parsed.scheme not in {"http", "https"}
+            or not host
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.path not in ("", "/")
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise InvalidIntegrationInput("Volumio address is invalid.")
+        expected_port = 80 if parsed.scheme == "http" else 443
+        if port not in (None, expected_port):
+            raise InvalidIntegrationInput("Volumio must use its standard port.")
+        if resolve:
+            try:
+                addresses = {
+                    ipaddress.ip_address(info[4][0])
+                    for info in socket.getaddrinfo(host, port or (443 if parsed.scheme == "https" else 80))
+                }
+                if not addresses or any(
+                    (not address.is_private and not address.is_loopback)
+                    or address.is_link_local
+                    or address.is_multicast
+                    or address.is_unspecified
+                    or address.is_reserved
+                    for address in addresses
+                ):
+                    raise InvalidIntegrationInput("Volumio must resolve to a private LAN address.")
+            except (OSError, ValueError):
+                raise InvalidIntegrationInput("Volumio must resolve to a private LAN address.") from None
+        return f"{parsed.scheme}://{parsed.netloc}"
+
+    def _get(self, path, *, expect_json=True, **params):
+        if self.resolve:
+            self._validated_base_url(self.base_url, resolve=True)
+        try:
+            response = self.http.get(
+                f"{self.base_url}{path}",
+                params=params,
+                timeout=self.timeout,
+                allow_redirects=False,
+            )
+            if response.is_redirect or 300 <= response.status_code < 400:
+                raise IntegrationUnavailable("Volumio redirected the request.")
+            response.raise_for_status()
+            try:
+                return response.json()
+            except ValueError:
+                if expect_json:
+                    raise IntegrationUnavailable("Volumio returned invalid data.") from None
+                return {}
+        except (requests.RequestException, ValueError):
+            raise IntegrationUnavailable("Volumio is unavailable.") from None
+
+    def state(self):
+        data = self._get("/api/v1/getState")
+        if not isinstance(data, dict):
+            raise IntegrationUnavailable("Volumio returned invalid player state.")
+        return data
+
+    def browse(self, uri=""):
+        if not isinstance(uri, str) or len(uri) > 512 or any(ord(char) < 32 for char in uri):
+            raise InvalidIntegrationInput("Browse location is invalid.")
+        if uri.startswith(("http:", "https:", "//")) or "\\" in uri:
+            raise InvalidIntegrationInput("Browse location is invalid.")
+        data = self._get("/api/v1/browse", **({"uri": uri} if uri else {}))
+        if not isinstance(data, dict) or not isinstance(data.get("navigation"), dict):
+            raise IntegrationUnavailable("Volumio returned invalid browse data.")
+        return data
+
+    def command(self, command):
+        if not isinstance(command, str) or command not in _PLAYER_COMMANDS:
+            raise InvalidIntegrationInput("Playback command is not allowed.")
+        return self._get("/api/v1/commands/", expect_json=False, cmd=command)
+
+    def play_from_browse(self, location, uri, service, item_type):
+        if (
+            not isinstance(uri, str)
+            or not isinstance(service, str)
+            or not isinstance(item_type, str)
+            or service not in _PLAYABLE_SERVICES
+            or item_type not in _PLAYABLE_TYPES
+            or not uri.startswith(_PLAYABLE_SERVICES[service])
+            or len(uri) > 512
+            or any(ord(char) < 32 for char in uri)
+        ):
+            raise InvalidIntegrationInput("Selected music is not playable.")
+
+        navigation = self.browse(location)["navigation"]
+        lists = navigation.get("lists")
+        if not isinstance(lists, list):
+            raise IntegrationUnavailable("Volumio returned invalid browse data.")
+        selected = next(
+            (
+                item
+                for group in lists
+                if isinstance(group, dict) and isinstance(group.get("items"), list)
+                for item in group["items"]
+                if isinstance(item, dict)
+                and item.get("uri") == uri
+                and item.get("service") == service
+                and item.get("type") == item_type
+            ),
+            None,
+        )
+        if selected is None:
+            raise InvalidIntegrationInput("Selected music is no longer in this list.")
+        if self.resolve:
+            self._validated_base_url(self.base_url, resolve=True)
+        try:
+            response = self.http.post(
+                f"{self.base_url}/api/v1/addPlay",
+                json=selected,
+                timeout=self.timeout,
+                allow_redirects=False,
+            )
+            if response.is_redirect or 300 <= response.status_code < 400:
+                raise IntegrationUnavailable("Volumio redirected the request.")
+            response.raise_for_status()
+            try:
+                result = response.json()
+            except ValueError:
+                raise IntegrationUnavailable("Volumio returned an invalid playback response.") from None
+            if not isinstance(result, dict) or result.get("response") != "success":
+                raise IntegrationUnavailable("Volumio did not accept playback.")
+        except requests.RequestException:
+            raise IntegrationUnavailable("Playback could not be confirmed.") from None

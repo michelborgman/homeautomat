@@ -1,0 +1,191 @@
+import json
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest.mock import patch
+import requests
+
+from controller import (
+    BuienradarClient,
+    DEFAULT_LAYOUT,
+    IntegrationUnavailable,
+    InvalidIntegrationInput,
+    VolumioClient,
+    validate_layout,
+)
+
+
+class FakeResponse:
+    def __init__(self, value, *, status=200, redirect=False):
+        self.value = value
+        self.status_code = status
+        self.is_redirect = redirect
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise requests.HTTPError("HTTP failure")
+
+    def json(self):
+        return self.value
+
+
+class FakeHTTP:
+    def __init__(self, response):
+        self.response = response
+        self.calls = []
+        self.trust_env = True
+
+    def get(self, url, **kwargs):
+        self.calls.append((url, kwargs))
+        return self.response
+
+    def post(self, url, **kwargs):
+        self.calls.append((url, kwargs))
+        return FakeResponse({"response": "success"})
+
+
+class ControllerClientTests(unittest.TestCase):
+    def test_layout_validation_rejects_duplicate_and_unknown_blocks(self):
+        self.assertEqual(validate_layout(DEFAULT_LAYOUT), DEFAULT_LAYOUT)
+        with self.assertRaises(InvalidIntegrationInput):
+            validate_layout(
+                {"version": 1, "blocks": [
+                    {"id": "weather", "type": "weather", "size": "medium"},
+                    {"id": "other", "type": "weather", "size": "large"},
+                ]}
+            )
+        with self.assertRaises(InvalidIntegrationInput):
+            validate_layout({"version": 1, "blocks": [
+                {"id": "calendar", "type": ["calendar"], "size": "large"}
+            ]})
+
+    def test_weather_selects_nearest_station_and_limits_forecast(self):
+        http = FakeHTTP(FakeResponse({
+            "actual": {"stationmeasurements": [
+                {"lat": 52.0, "lon": 5.0, "stationname": "Far"},
+                {"lat": 52.7, "lon": 5.9, "stationname": "Near"},
+            ]},
+            "forecast": {"fivedayforecast": [{"day": str(day)} for day in range(7)]},
+        }))
+        result = BuienradarClient(http=http).current(52.71, 5.91)
+        self.assertEqual(result["station"]["stationname"], "Near")
+        self.assertEqual(len(result["forecast"]), 5)
+        self.assertFalse(http.trust_env)
+        self.assertFalse(http.calls[0][1]["allow_redirects"])
+
+    def test_volumio_requests_disallow_redirects_and_allow_only_playback_commands(self):
+        http = FakeHTTP(FakeResponse({"status": "play", "title": "Test"}))
+        client = VolumioClient("http://192.168.1.25", http=http, resolve=False)
+        self.assertEqual(client.state()["status"], "play")
+        client.command("pause")
+        self.assertEqual(http.calls[0][0], "http://192.168.1.25/api/v1/getState")
+        self.assertEqual(http.calls[1][1]["params"], {"cmd": "pause"})
+        self.assertFalse(http.calls[1][1]["allow_redirects"])
+        with self.assertRaises(InvalidIntegrationInput):
+            client.command(["play"])
+        with self.assertRaises(InvalidIntegrationInput):
+            client.browse("https://example.invalid/")
+
+    def test_volumio_rejects_redirect_and_non_private_resolution(self):
+        http = FakeHTTP(FakeResponse({}, redirect=True))
+        client = VolumioClient("http://192.168.1.25", http=http, resolve=False)
+        with self.assertRaises(IntegrationUnavailable):
+            client.state()
+        with self.assertRaises(InvalidIntegrationInput):
+            VolumioClient("http://public.example", resolve=True)
+
+    def test_play_uses_the_selected_provider_item_and_rejects_forged_items(self):
+        item = {
+            "uri": "spotify:track:example",
+            "service": "spop",
+            "type": "song",
+            "title": "Example track",
+        }
+        http = FakeHTTP(FakeResponse({"navigation": {"lists": [{"items": [item]}]}}))
+        client = VolumioClient("http://192.168.1.25", http=http, resolve=False)
+        client.play_from_browse("spotify/mytracks", item["uri"], "spop", "song")
+        self.assertEqual(http.calls[1][0], "http://192.168.1.25/api/v1/addPlay")
+        self.assertEqual(http.calls[1][1]["json"], item)
+        self.assertFalse(http.calls[1][1]["allow_redirects"])
+        with self.assertRaises(InvalidIntegrationInput):
+            client.play_from_browse("spotify/mytracks", "spotify:track:forged", "spop", "song")
+        with self.assertRaises(InvalidIntegrationInput):
+            client.play_from_browse("spotify/mytracks", "http://example.invalid/", "spop", "song")
+        self.assertEqual(len(http.calls), 3)
+
+        album = {"uri": "qobuz://album/123", "service": "qobuz", "type": "folder-with-favourites", "title": "Album"}
+        http = FakeHTTP(FakeResponse({"navigation": {"lists": [{"items": [album]}]}}))
+        client = VolumioClient("http://192.168.1.25", http=http, resolve=False)
+        client.play_from_browse("qobuz://myalbums", album["uri"], "qobuz", album["type"])
+        self.assertEqual(http.calls[1][1]["json"], album)
+
+    def test_play_rejects_provider_error_and_does_not_retry(self):
+        item = {"uri": "qobuz://track/123", "service": "qobuz", "type": "song"}
+
+        class ErrorOnPost(FakeHTTP):
+            def post(self, url, **kwargs):
+                self.calls.append((url, kwargs))
+                return FakeResponse({"error": "could not play"})
+
+        http = ErrorOnPost(FakeResponse({"navigation": {"lists": [{"items": [item]}]}}))
+        client = VolumioClient("http://192.168.1.25", http=http, resolve=False)
+        with self.assertRaises(IntegrationUnavailable):
+            client.play_from_browse("qobuz://mytracks", item["uri"], "qobuz", "song")
+        self.assertEqual(len(http.calls), 2)
+
+        class TimeoutOnPost(FakeHTTP):
+            def post(self, url, **kwargs):
+                self.calls.append((url, kwargs))
+                raise requests.Timeout("timeout after a possible write")
+
+        http = TimeoutOnPost(FakeResponse({"navigation": {"lists": [{"items": [item]}]}}))
+        client = VolumioClient("http://192.168.1.25", http=http, resolve=False)
+        with self.assertRaises(IntegrationUnavailable):
+            client.play_from_browse("qobuz://mytracks", item["uri"], "qobuz", "song")
+        self.assertEqual(len(http.calls), 2)
+
+    def test_play_sends_selected_item_over_http(self):
+        item = {"uri": "spotify:track:1", "service": "spop", "type": "song", "title": "Track"}
+        received = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, _format, *args):
+                return
+
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"navigation": {"lists": [{"items": [item]}]}}).encode())
+
+            def do_POST(self):
+                received.append((self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"response": "success"}')
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            with patch.object(VolumioClient, "_validated_base_url", side_effect=lambda url, **_: url):
+                client = VolumioClient(f"http://127.0.0.1:{server.server_port}", resolve=False)
+                client.play_from_browse("spotify/mytracks", item["uri"], "spop", "song")
+        finally:
+            server.shutdown()
+            thread.join()
+            server.server_close()
+        self.assertEqual(received, [("/api/v1/addPlay", item)])
+
+    def test_weather_failure_is_reported_without_provider_details(self):
+        http = FakeHTTP(FakeResponse({}, status=503))
+        with self.assertRaises(IntegrationUnavailable):
+            BuienradarClient(http=http).current(52.7, 5.9)
+        http.response = FakeResponse({"actual": [], "forecast": {}})
+        with self.assertRaises(IntegrationUnavailable):
+            BuienradarClient(http=http).current(52.7, 5.9)
+
+
+if __name__ == "__main__":
+    unittest.main()

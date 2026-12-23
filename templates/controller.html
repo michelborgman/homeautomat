@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#172d43">
+    <title>Home · Household</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='controller.css') }}">
+    <script src="{{ url_for('static', filename='controller.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='homey-control.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='calendar.js') }}" defer></script>
+  </head>
+  <body data-csrf="{{ csrf_token }}" data-volumio="{{ 'true' if volumio_configured else 'false' }}" data-volumio-invalid="{{ 'true' if volumio_invalid else 'false' }}" data-layout='{{ layout|tojson }}'>
+    <main class="shell">
+      <header class="topbar">
+        <a class="brand" href="{{ url_for('dashboard') }}" aria-label="Home dashboard">
+          <span class="brand-mark">H</span><span>home<span class="brand-light">base</span></span>
+        </a>
+        <div class="top-actions">
+          <span class="live"><i></i> HOME · PRIVATE</span>
+          <button class="edit-button" id="edit-toggle" type="button" aria-pressed="false">✦ &nbsp;Edit layout</button>
+        </div>
+      </header>
+
+      <section class="welcome">
+        <div>
+          <p class="eyebrow">YOUR HOUSE, AT A GLANCE</p>
+          <h1>A little more <em>at home.</em></h1>
+          <p class="welcome-copy">A calm place for the things that keep your home humming.</p>
+        </div>
+        <div class="date-chip"><span class="sun">☼</span><span id="today-label">Today, at home</span></div>
+      </section>
+
+      {% if warning %}<p class="notice" role="alert">{{ warning }}</p>{% endif %}
+      <p class="notice hidden" id="app-error" role="alert"></p>
+
+      <section class="layout" id="layout" aria-label="Home dashboard">
+        <article class="card weather-card" data-widget="weather">
+          <div class="card-head"><span class="kicker">OUTSIDE, RIGHT NOW</span><span class="card-icon">☀</span></div>
+          <div class="weather-main"><span class="temperature" id="temperature">—°</span><span class="weather-description" id="weather-description">Checking the sky…</span></div>
+          <p class="muted" id="weather-station">Blokzijl · Buienradar</p>
+          <div class="forecast" id="forecast" aria-label="Five day forecast"></div>
+        </article>
+
+        <article class="card calendar-card" data-widget="calendar">
+          <div class="card-head"><span class="kicker">THE DAY AHEAD</span><span class="card-icon calendar-icon">▦</span></div>
+          <h2>Calendar</h2>
+          <p class="muted">Google Calendar access is not connected yet. Add a read-only Google OAuth client to enable calendar and calendar selection.</p>
+          <span class="setup-tag">READ-ONLY · SETUP REQUIRED</span>
+        </article>
+
+        <article class="card homey-card" data-widget="homey">
+          <div class="card-head"><span class="kicker">YOUR HOMEY</span><span class="card-icon homey-icon">⌂</span></div>
+          <h2>Room for the everyday</h2>
+          <p class="muted">Your existing Homey sign-in remains read-only. Device favorites, controls and Flow actions are not enabled until a separate Homey write app and explicit allow-list are configured.</p>
+          <a class="subtle-link" href="{{ url_for('dashboard') }}">View connected devices <span>↗</span></a>
+        </article>
+
+        <article class="card music-card" data-widget="volumio">
+          <div class="card-head"><span class="kicker">NOW PLAYING</span><span class="card-icon music-icon">♫</span></div>
+          <div class="track-art" aria-hidden="true">♫</div>
+          <div class="track-info"><h2 id="track-title">Your listening room</h2><p class="muted" id="track-detail">Connect Volumio to see what's playing.</p></div>
+          <div class="player-controls" aria-label="Playback controls">
+            <button type="button" data-command="prev" aria-label="Previous track">Ⅱ◀</button>
+            <button type="button" class="play-control" data-command="toggle" aria-label="Toggle playback">▶</button>
+            <button type="button" data-command="next" aria-label="Next track">▶Ⅱ</button>
+          </div>
+          <div class="music-browse" id="music-browse" aria-live="polite"></div>
+        </article>
+
+        <article class="card insight-card" data-widget="grafana">
+          <div class="card-head"><span class="kicker">A CLOSER LOOK</span><span class="card-icon chart-icon">↗</span></div>
+          <h2>Patterns over time</h2>
+          <p class="muted">Your existing observer and read-only device view stay independent of this controller.</p>
+          <a class="subtle-link" href="/">Open the read-only Homey dashboard <span>↗</span></a>
+        </article>
+      </section>
+
+      <section class="edit-panel hidden" id="edit-panel" aria-label="Layout editor">
+        <div class="edit-heading"><div><p class="eyebrow">MAKE IT YOURS</p><h2>Arrange your home</h2></div><button class="save-button" id="save-layout" type="button">Save layout</button></div>
+        <p class="muted">Your arrangement is shared with every browser on this dashboard. Move cards, resize them, or add a block.</p>
+        <div id="layout-editor" class="editor-list"></div>
+        <div class="add-row"><label for="add-block">Add a block</label><select id="add-block"><option value="">Choose a block…</option><option value="weather">Weather</option><option value="calendar">Calendar</option><option value="homey">Homey</option><option value="volumio">Music</option><option value="grafana">Insights</option></select><button type="button" id="add-block-button">Add block</button></div>
+      </section>
+      <footer><span>Made for the little moments at home.</span><a href="{{ url_for('dashboard') }}">Observer &amp; insights</a></footer>
+    </main>
+  </body>
+</html>
