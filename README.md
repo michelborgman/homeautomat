@@ -262,7 +262,7 @@ The resulting layout is:
     ├── templates/
     └── tests/
 /etc/homey-dashboard.env       # private configuration, outside the project
-/var/lib/homey-dashboard/      # private, persistent OAuth tokens and pgpass
+/var/lib/homey-dashboard/      # private, persistent OAuth tokens
 /etc/systemd/system/homey-dashboard.service
 /etc/caddy/Caddyfile           # existing Caddy configuration
 ```
@@ -351,29 +351,13 @@ sudo chmod 600 /etc/homey-dashboard.env
 sudoedit /etc/homey-dashboard.env
 ```
 
-If PostgreSQL uses a password, store it in a `PGPASSFILE` under the private
-service directory (mode 600, owned by the selected service user), not in shell history or the
-command line. Use the actual host, port, database, and runtime role in that
-file. Configure the `DATABASE_URL` with the host and runtime role, omitting a
-password so libpq obtains it from `PGPASSFILE`.
-
-For example, create/edit the file with a private editor; its line format is
-`host:port:database:runtime-role:password` (escape `:` and `\` per libpq rules):
-
-Edit the file without replacing any existing entries, then restrict ownership
-and permissions:
-
-```sh
-sudo touch /var/lib/homey-dashboard/pgpass
-sudo chown actual-service-user:actual-service-group /var/lib/homey-dashboard/pgpass
-sudo chmod 600 /var/lib/homey-dashboard/pgpass
-sudoedit /var/lib/homey-dashboard/pgpass
-```
-
 Replace `actual-service-user` and `actual-service-group` above with the
 existing account and group selected for this service.
 
-Add these entries, replacing the placeholders with your own values:
+Add these entries to `/etc/homey-dashboard.env`, replacing the placeholders
+with your own values. For password authentication, PostgreSQL's client library
+reads `PGPASSWORD`; omit it if the database uses another authentication method.
+Keep the password out of the URL and shell command history:
 
 ```text
 APP_SECRET_KEY=replace-with-a-random-secret
@@ -382,6 +366,7 @@ HOMEY_CLIENT_SECRET=replace-with-your-client-secret
 HOMEY_REDIRECT_URI=https://rpisuperbrain.borgmannen.org/oauth/homey/callback
 HOMEY_TOKEN_FILE=/var/lib/homey-dashboard/homey-tokens.json
 DATABASE_URL=postgresql://<runtime-role>@<database-host>:5432/homeautomat
+PGPASSWORD=replace-with-your-database-password
 ANALYSIS_API_TOKEN=replace-with-a-random-private-bearer-token
 HOMEY_INGEST_TOKEN=replace-with-a-different-random-private-bearer-token
 HISTORY_RETENTION_DAYS=90
@@ -392,6 +377,8 @@ Generate a random `APP_SECRET_KEY` with
 the file. Keep the output private. For values requiring spaces or special
 characters, use the quoting rules in `man systemd.exec` under
 `EnvironmentFile=`. Never commit or share the credentials or authorization code.
+Environment variables can be visible to privileged processes and inherited by
+child processes, even when the environment file itself is root-only.
 
 Generate `ANALYSIS_API_TOKEN` using the same private-output procedure and
 configure it in the root-owned environment file. Generate a second,
@@ -426,7 +413,6 @@ User=actual-service-user
 Group=actual-service-group
 WorkingDirectory=/home/actual-service-user/projects/homeautomat
 EnvironmentFile=/etc/homey-dashboard.env
-Environment=PGPASSFILE=/var/lib/homey-dashboard/pgpass
 Environment=APP_HOST=127.0.0.1
 Environment=APP_PORT=8080
 ExecStart=/home/actual-service-user/projects/homeautomat/.venv/bin/python /home/actual-service-user/projects/homeautomat/app.py
@@ -440,11 +426,25 @@ ReadWritePaths=/var/lib/homey-dashboard
 WantedBy=multi-user.target
 ```
 
+For an existing service configured with `PGPASSFILE`, remove its
+`Environment=PGPASSFILE=...` line after adding `PGPASSWORD` to the environment
+file. Keep the existing password file until the updated service has been
+verified; do not delete it automatically.
+
 Enable the service and check its status:
 
 ```sh
 sudo systemctl daemon-reload
 sudo systemctl enable --now homey-dashboard.service
+sudo systemctl status homey-dashboard.service
+```
+
+For a service that is already running, restart it after updating the unit or
+environment file so it picks up the new credentials:
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl restart homey-dashboard.service
 sudo systemctl status homey-dashboard.service
 ```
 
