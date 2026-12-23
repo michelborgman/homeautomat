@@ -1,0 +1,985 @@
+{
+  "__inputs": [
+    {
+      "name": "DS_HOMEAUTOMAT_OBSERVER",
+      "label": "homeautomat_observer",
+      "description": "",
+      "type": "datasource",
+      "pluginId": "grafana-postgresql-datasource",
+      "pluginName": "PostgreSQL"
+    }
+  ],
+  "__elements": {},
+  "__requires": [
+    {
+      "type": "panel",
+      "id": "barchart",
+      "name": "Bar chart",
+      "version": ""
+    },
+    {
+      "type": "grafana",
+      "id": "grafana",
+      "name": "Grafana",
+      "version": "11.0.0"
+    },
+    {
+      "type": "datasource",
+      "id": "grafana-postgresql-datasource",
+      "name": "PostgreSQL",
+      "version": "1.0.0"
+    },
+    {
+      "type": "panel",
+      "id": "stat",
+      "name": "Stat",
+      "version": ""
+    },
+    {
+      "type": "panel",
+      "id": "state-timeline",
+      "name": "State timeline",
+      "version": ""
+    },
+    {
+      "type": "panel",
+      "id": "table",
+      "name": "Table",
+      "version": ""
+    },
+    {
+      "type": "panel",
+      "id": "text",
+      "name": "Text",
+      "version": ""
+    },
+    {
+      "type": "panel",
+      "id": "timeseries",
+      "name": "Time series",
+      "version": ""
+    }
+  ],
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 0,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "gridPos": {
+        "h": 4,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "id": 1,
+      "options": {
+        "code": {
+          "language": "plaintext",
+          "showLineNumbers": false,
+          "showMiniMap": false
+        },
+        "content": "Explore device activity, relationships and observed power. **Filter devices above** to compare a few at a time. Zoom the time range for recent data.\n\nData records changes, not continuous samples. Collection gaps make intermediate states unknown. Hourly activity counts changes, not energy; power peaks are single observed readings, not total consumption.",
+        "mode": "markdown"
+      },
+      "pluginVersion": "11.0.0",
+      "title": "Understand your home",
+      "type": "text"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${DS_HOMEAUTOMAT_OBSERVER}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 4
+      },
+      "id": 2,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": false,
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "pluginVersion": "11.0.0",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${DS_HOMEAUTOMAT_OBSERVER}"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT count(*) FILTER (WHERE c.present) AS \"Present devices\"\n      FROM public.homey_observer_current c WHERE c.homey_id = ${homey:sqlstring} AND c.device_id IN (${device:sqlstring})",
+          "refId": "A"
+        }
+      ],
+      "title": "Devices present",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${DS_HOMEAUTOMAT_OBSERVER}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 4
+      },
+      "id": 3,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": false,
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "pluginVersion": "11.0.0",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${DS_HOMEAUTOMAT_OBSERVER}"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT count(*) AS \"Observed changes\"\n      FROM public.homey_observer_history h\n      WHERE h.homey_id = ${homey:sqlstring} AND h.device_id IN (${device:sqlstring}) AND h.event_type = 'changed'\n        AND h.field LIKE 'capability.%' AND $__timeFilter(h.observed_at)",
+          "refId": "A"
+        }
+      ],
+      "title": "Capability changes · selected period",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${DS_HOMEAUTOMAT_OBSERVER}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "dateTimeFromNow"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 4
+      },
+      "id": 4,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": false,
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "pluginVersion": "11.0.0",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${DS_HOMEAUTOMAT_OBSERVER}"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT extract(epoch FROM last_received_at) * 1000 AS \"Last delivery\"\n      FROM public.homey_observer_streams WHERE homey_id = ${homey:sqlstring}",
+          "refId": "A"
+        }
+      ],
+      "title": "Last event delivery",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${DS_HOMEAUTOMAT_OBSERVER}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 4
+      },
+      "id": 5,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "showPercentChange": false,
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "pluginVersion": "11.0.0",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${DS_HOMEAUTOMAT_OBSERVER}"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT count(*) AS \"Gaps in period\"\n      FROM public.homey_observer_gaps g\n      WHERE g.homey_id = ${homey:sqlstring} AND $__timeFilter(g.gap_at)",
+          "refId": "A"
+        }
+      ],
+      "title": "Collection gaps · selected period",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${DS_HOMEAUTOMAT_OBSERVER}"
+      },
+      "description": "The 12 most recently observed on/off, motion, contact or charging device/capability pairs. Filter devices to focus on others. Unknown values and reported gaps break the timeline; reconnect snapshots do not reconstruct unobserved changes.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "continuous-GrYlRd"
+          },
+          "custom": {
+            "fillOpacity": 70,
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineWidth": 0,
+            "spanNulls": false
+          },
+          "mappings": [
+            {
+              "options": {
+                "0": {
+                  "color": "blue",
+                  "text": "Off / clear"
+                },
+                "1": {
+                  "color": "orange",
+                  "text": "On / active"
+                }
+              },
+              "type": "value"
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 8
+      },
+      "id": 6,
+      "options": {
+        "alignValue": "left",
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false
+        },
+        "mergeValues": true,
+        "rowHeight": 0.8,
+        "showValue": "auto",
+        "tooltip": {
+          "maxHeight": 600,
+          "mode": "single",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${DS_HOMEAUTOMAT_OBSERVER}"
+          },
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "WITH fields AS (\n        SELECT h.homey_id, h.device_id, h.field\n        FROM public.homey_observer_history h\n        WHERE h.homey_id = ${homey:sqlstring} AND h.device_id IN (${device:sqlstring}) AND h.field IN\n          ('capability.onoff','capability.alarm_motion','capability.alarm_contact',\n           'capability.charging','capability.evcharger_charging')\n          AND h.observed_at <= $__timeTo()\n        GROUP BY h.homey_id, h.device_id, h.field\n        ORDER BY MAX(h.observed_at) DESC, h.device_id, h.field LIMIT 12\n      ), observations AS (\n        SELECT h.homey_id, h.device_id, h.field, h.observed_at AS t, h.id AS ordering,\n          CASE WHEN h.new_present AND jsonb_typeof(h.new_value) = 'boolean'\n            THEN CASE WHEN h.new_value = 'true'::jsonb THEN 1 ELSE 0 END END AS value\n        FROM public.homey_observer_history h JOIN fields f USING (homey_id, device_id, field)\n        WHERE h.observed_at <= $__timeTo()\n        UNION ALL\n        SELECT f.homey_id, f.device_id, f.field, g.gap_at, 9223372036854775807::bigint, NULL::integer\n        FROM fields f JOIN public.homey_observer_gaps g ON g.homey_id = f.homey_id\n        WHERE g.gap_at <= $__timeTo()\n      ), seed AS (\n        SELECT DISTINCT ON (homey_id, device_id, field) *\n        FROM observations WHERE t < $__timeFrom()\n        ORDER BY homey_id, device_id, field, t DESC, ordering DESC\n      ), plotted AS (\n        SELECT homey_id, device_id, field, $__timeFrom() AS t, value, ordering FROM seed\n        UNION ALL\n        SELECT homey_id, device_id, field, t, value, ordering FROM observations\n        WHERE t >= $__timeFrom() AND t <= $__timeTo()\n      ), deduplicated AS (\n        SELECT DISTINCT ON (homey_id, device_id, field, t)\n          homey_id, device_id, field, t, value\n        FROM plotted\n        ORDER BY homey_id, device_id, field, t, ordering DESC\n      ), times AS (\n        SELECT DISTINCT t FROM deduplicated\n        UNION SELECT $__timeTo() AS t\n      ), grid AS (\n        SELECT f.homey_id, f.device_id, f.field, t.t, d.value,\n          count(d.t) OVER (\n            PARTITION BY f.homey_id, f.device_id, f.field ORDER BY t.t\n          ) AS observation_group\n        FROM fields f CROSS JOIN times t\n        LEFT JOIN deduplicated d\n          ON d.homey_id = f.homey_id AND d.device_id = f.device_id\n          AND d.field = f.field AND d.t = t.t\n      ), filled AS (\n        SELECT homey_id, device_id, field, t,\n          first_value(value) OVER (\n            PARTITION BY homey_id, device_id, field, observation_group ORDER BY t\n          ) AS value\n        FROM grid\n      )\n      SELECT p.t AS \"time\", p.value,\n        COALESCE(c.attributes->>'name', p.device_id) || ' · ' || LEFT(p.device_id, 8)\n          || ' / ' || REPLACE(p.field, 'capability.', '') AS metric\n      FROM filled p LEFT JOIN public.homey_observer_current c\n        ON c.homey_id = p.homey_id AND c.device_id = p.device_id\n      ORDER BY 1, 3",
+          "refId": "A"
+        }
+      ],
+      "title": "Device state timeline",
+      "type": "state-timeline"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${DS_HOMEAUTOMAT_OBSERVER}"
+      },
+      "description": "Counts capability changes by hour and device. An absence of events is not proof that a device was unused.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 0,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "normal"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 18
+      },
+      "id": 7,
+      "options": {
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "maxHeight": 600,
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${DS_HOMEAUTOMAT_OBSERVER}"
+          },
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT date_trunc('hour', h.observed_at) AS \"time\",\n        count(*) AS \"changes\", COALESCE(c.attributes->>'name', h.device_id) || ' · ' || LEFT(h.device_id, 8) AS \"metric\"\n      FROM public.homey_observer_history h\n      LEFT JOIN public.homey_observer_current c\n        ON c.homey_id = h.homey_id AND c.device_id = h.device_id\n      WHERE h.homey_id = ${homey:sqlstring} AND h.device_id IN (${device:sqlstring}) AND h.event_type = 'changed'\n        AND h.field LIKE 'capability.%' AND $__timeFilter(h.observed_at)\n      GROUP BY 1, 3 ORDER BY 1, 3",
+          "refId": "A"
+        }
+      ],
+      "title": "Activity over time · observed changes",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${DS_HOMEAUTOMAT_OBSERVER}"
+      },
+      "description": "Recorded instantaneous power readings only. Dots do not interpolate between changes.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "drawStyle": "points",
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 0,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "always",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "watt"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 18
+      },
+      "id": 8,
+      "options": {
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "maxHeight": 600,
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${DS_HOMEAUTOMAT_OBSERVER}"
+          },
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT h.observed_at AS \"time\", (h.new_value #>> '{}')::double precision AS watts,\n        COALESCE(c.attributes->>'name', h.device_id) || ' · ' || LEFT(h.device_id, 8) AS \"metric\"\n      FROM public.homey_observer_history h\n      LEFT JOIN public.homey_observer_current c\n        ON c.homey_id = h.homey_id AND c.device_id = h.device_id\n      WHERE h.homey_id = ${homey:sqlstring} AND h.device_id IN (${device:sqlstring}) AND h.field = 'capability.measure_power'\n        AND h.new_present AND jsonb_typeof(h.new_value) = 'number'\n        AND $__timeFilter(h.observed_at)\n      ORDER BY 1, 3",
+          "refId": "A"
+        }
+      ],
+      "title": "Power readings by device",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${DS_HOMEAUTOMAT_OBSERVER}"
+      },
+      "description": "Highest single power reading among the selected devices in each local hour, over the selected period. This is not summed power, hourly energy or a time-weighted average.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "continuous-GrYlRd"
+          },
+          "unit": "watt"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 10,
+        "x": 0,
+        "y": 27
+      },
+      "id": 9,
+      "options": {
+        "legend": {
+          "showLegend": false
+        },
+        "orientation": "vertical",
+        "showValue": "auto",
+        "tooltip": {
+          "mode": "single"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${DS_HOMEAUTOMAT_OBSERVER}"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT to_char(h.observed_at AT TIME ZONE ${timezone:sqlstring}, 'HH24') || ':00' AS \"Hour\",\n        max((h.new_value #>> '{}')::double precision) AS \"Peak observed W\"\n      FROM public.homey_observer_history h\n      WHERE h.homey_id = ${homey:sqlstring} AND h.device_id IN (${device:sqlstring}) AND h.field = 'capability.measure_power'\n        AND h.new_present AND jsonb_typeof(h.new_value) = 'number'\n        AND $__timeFilter(h.observed_at)\n      GROUP BY 1 ORDER BY 1",
+          "refId": "A"
+        }
+      ],
+      "title": "Peak observed power by hour of day",
+      "type": "barchart"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${DS_HOMEAUTOMAT_OBSERVER}"
+      },
+      "description": "Capability change counts by weekday and local hour. Counts reflect the selected date range and can be incomplete when collection gaps exist; they do not measure energy or occupancy.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "center",
+            "cellOptions": {
+              "type": "color-background"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "transparent"
+              },
+              {
+                "color": "dark-blue",
+                "value": 1
+              },
+              {
+                "color": "semi-dark-orange",
+                "value": 10
+              },
+              {
+                "color": "red",
+                "value": 50
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Day"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "auto"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 14,
+        "x": 10,
+        "y": 27
+      },
+      "id": 10,
+      "options": {
+        "footer": {
+          "show": false
+        },
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${DS_HOMEAUTOMAT_OBSERVER}"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH observed AS (\n        SELECT h.observed_at AT TIME ZONE ${timezone:sqlstring} AS local_time\n        FROM public.homey_observer_history h\n        WHERE h.homey_id = ${homey:sqlstring} AND h.device_id IN (${device:sqlstring}) AND h.event_type = 'changed'\n          AND h.field LIKE 'capability.%' AND $__timeFilter(h.observed_at)\n      )\n      SELECT CASE extract(isodow FROM local_time)::int\n        WHEN 1 THEN 'Mon' WHEN 2 THEN 'Tue' WHEN 3 THEN 'Wed' WHEN 4 THEN 'Thu'\n        WHEN 5 THEN 'Fri' WHEN 6 THEN 'Sat' ELSE 'Sun' END AS \"Day\",\n        count(*) FILTER (WHERE extract(hour FROM local_time) = 0) AS \"00\",\n        count(*) FILTER (WHERE extract(hour FROM local_time) = 1) AS \"01\",\n        count(*) FILTER (WHERE extract(hour FROM local_time) = 2) AS \"02\",\n        count(*) FILTER (WHERE extract(hour FROM local_time) = 3) AS \"03\",\n        count(*) FILTER (WHERE extract(hour FROM local_time) = 4) AS \"04\",\n        count(*) FILTER (WHERE extract(hour FROM local_time) = 5) AS \"05\",\n        count(*) FILTER (WHERE extract(hour FROM local_time) = 6) AS \"06\",\n        count(*) FILTER (WHERE extract(hour FROM local_time) = 7) AS \"07\",\n        count(*) FILTER (WHERE extract(hour FROM local_time) = 8) AS \"08\",\n        count(*) FILTER (WHERE extract(hour FROM local_time) = 9) AS \"09\",\n        count(*) FILTER (WHERE extract(hour FROM local_time) = 10) AS \"10\",\n        count(*) FILTER (WHERE extract(hour FROM local_time) = 11) AS \"11\",\n        count(*) FILTER (WHERE extract(hour FROM local_time) = 12) AS \"12\",\n        count(*) FILTER (WHERE extract(hour FROM local_time) = 13) AS \"13\",\n        count(*) FILTER (WHERE extract(hour FROM local_time) = 14) AS \"14\",\n        count(*) FILTER (WHERE extract(hour FROM local_time) = 15) AS \"15\",\n        count(*) FILTER (WHERE extract(hour FROM local_time) = 16) AS \"16\",\n        count(*) FILTER (WHERE extract(hour FROM local_time) = 17) AS \"17\",\n        count(*) FILTER (WHERE extract(hour FROM local_time) = 18) AS \"18\",\n        count(*) FILTER (WHERE extract(hour FROM local_time) = 19) AS \"19\",\n        count(*) FILTER (WHERE extract(hour FROM local_time) = 20) AS \"20\",\n        count(*) FILTER (WHERE extract(hour FROM local_time) = 21) AS \"21\",\n        count(*) FILTER (WHERE extract(hour FROM local_time) = 22) AS \"22\",\n        count(*) FILTER (WHERE extract(hour FROM local_time) = 23) AS \"23\"\n      FROM observed GROUP BY extract(isodow FROM local_time)\n      ORDER BY extract(isodow FROM local_time)",
+          "refId": "A"
+        }
+      ],
+      "title": "Activity pattern · weekday × hour",
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${DS_HOMEAUTOMAT_OBSERVER}"
+      },
+      "description": "Choose one capability and a few devices in the filters. Dots show recorded values, not inferred continuous measurements. Correlation is not causation.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "points",
+            "fillOpacity": 0,
+            "lineWidth": 0,
+            "pointSize": 5,
+            "showPoints": "always",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 36
+      },
+      "id": 11,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${DS_HOMEAUTOMAT_OBSERVER}"
+          },
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT h.observed_at AS \"time\", (h.new_value #>> '{}')::double precision AS value,\n        COALESCE(c.attributes->>'name', h.device_id) || ' · ' || LEFT(h.device_id, 8) AS \"metric\"\n      FROM public.homey_observer_history h\n      LEFT JOIN public.homey_observer_current c\n        ON c.homey_id = h.homey_id AND c.device_id = h.device_id\n      WHERE h.homey_id = ${homey:sqlstring} AND h.device_id IN (${device:sqlstring}) AND h.field = ${capability:sqlstring}\n        AND h.new_present AND jsonb_typeof(h.new_value) = 'number'\n        AND $__timeFilter(h.observed_at)\n      ORDER BY 1, 3",
+          "refId": "A"
+        }
+      ],
+      "title": "Compare one numeric capability across devices",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${DS_HOMEAUTOMAT_OBSERVER}"
+      },
+      "description": "Latest 200 changes in the selected range. Initial inventory values are excluded.",
+      "gridPos": {
+        "h": 10,
+        "w": 14,
+        "x": 0,
+        "y": 45
+      },
+      "id": 12,
+      "options": {
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${DS_HOMEAUTOMAT_OBSERVER}"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT h.observed_at AS \"Time\", COALESCE(c.attributes->>'name', h.device_id) || ' · ' || LEFT(h.device_id, 8) AS \"Device\",\n        replace(h.field, 'capability.', '') AS \"Capability\",\n        CASE WHEN h.old_present THEN h.old_value::text ELSE '(missing)' END AS \"Previous\",\n        CASE WHEN h.new_present THEN h.new_value::text ELSE '(missing)' END AS \"New\"\n      FROM public.homey_observer_history h\n      LEFT JOIN public.homey_observer_current c\n        ON c.homey_id = h.homey_id AND c.device_id = h.device_id\n      WHERE h.homey_id = ${homey:sqlstring} AND h.device_id IN (${device:sqlstring}) AND h.event_type = 'changed'\n        AND h.field LIKE 'capability.%' AND $__timeFilter(h.observed_at)\n      ORDER BY h.observed_at DESC, h.id DESC LIMIT 200",
+          "refId": "A"
+        }
+      ],
+      "title": "Recent capability changes",
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${DS_HOMEAUTOMAT_OBSERVER}"
+      },
+      "description": "Latest known inventory values; not a live Homey poll. Devices without on/off or power readings show empty cells.",
+      "gridPos": {
+        "h": 10,
+        "w": 10,
+        "x": 14,
+        "y": 45
+      },
+      "id": 13,
+      "options": {
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${DS_HOMEAUTOMAT_OBSERVER}"
+          },
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT COALESCE(c.attributes->>'name', c.device_id) AS \"Device\",\n        LEFT(c.device_id, 8) AS \"ID\", c.present AS \"Present\",\n        CASE WHEN jsonb_typeof(c.capabilities->'onoff') = 'boolean'\n          THEN c.capabilities->>'onoff' ELSE NULL END AS \"On\",\n        CASE WHEN jsonb_typeof(c.capabilities->'measure_power') = 'number'\n          THEN (c.capabilities->>'measure_power')::double precision ELSE NULL END AS \"Power W\",\n        c.observed_at AS \"Last observed\"\n      FROM public.homey_observer_current c WHERE c.homey_id = ${homey:sqlstring} AND c.device_id IN (${device:sqlstring})\n      ORDER BY 1, 2",
+          "refId": "A"
+        }
+      ],
+      "title": "Current observed device state",
+      "type": "table"
+    }
+  ],
+  "refresh": "5m",
+  "schemaVersion": 39,
+  "tags": [
+    "homey",
+    "observer",
+    "read-only"
+  ],
+  "templating": {
+    "list": [
+      {
+        "current": {},
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "${DS_HOMEAUTOMAT_OBSERVER}"
+        },
+        "definition": "",
+        "hide": 0,
+        "includeAll": false,
+        "label": "Homey",
+        "multi": false,
+        "name": "homey",
+        "options": [],
+        "query": "SELECT CASE WHEN count(*) OVER () = 1 THEN 'Homey van Michèl & Marian' ELSE 'Homey · ' || homey_id END AS __text, homey_id AS __value FROM (SELECT DISTINCT homey_id FROM public.homey_observer_current) homeys ORDER BY 1",
+        "refresh": 1,
+        "regex": "",
+        "skipUrlSync": false,
+        "sort": 0,
+        "type": "query"
+      },
+      {
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        },
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "${DS_HOMEAUTOMAT_OBSERVER}"
+        },
+        "definition": "",
+        "hide": 0,
+        "includeAll": true,
+        "label": "Devices",
+        "multi": true,
+        "name": "device",
+        "options": [],
+        "query": "SELECT COALESCE(attributes->>'name',device_id) || ' · ' || LEFT(device_id,8) AS __text,\n          device_id AS __value FROM public.homey_observer_current\n          WHERE homey_id = ${homey:sqlstring} ORDER BY 1",
+        "refresh": 1,
+        "regex": "",
+        "skipUrlSync": false,
+        "sort": 0,
+        "type": "query"
+      },
+      {
+        "current": {
+          "text": "capability.measure_power",
+          "value": "capability.measure_power"
+        },
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "${DS_HOMEAUTOMAT_OBSERVER}"
+        },
+        "definition": "",
+        "hide": 0,
+        "includeAll": false,
+        "label": "Compare capability",
+        "multi": false,
+        "name": "capability",
+        "options": [],
+        "query": "SELECT DISTINCT field AS __text, field AS __value FROM public.homey_observer_history\n          WHERE homey_id = ${homey:sqlstring} AND device_id IN (${device:sqlstring})\n            AND new_present AND jsonb_typeof(new_value) = 'number' ORDER BY 1",
+        "refresh": 1,
+        "regex": "",
+        "skipUrlSync": false,
+        "sort": 0,
+        "type": "query"
+      },
+      {
+        "current": {
+          "text": "Europe/Amsterdam",
+          "value": "Europe/Amsterdam"
+        },
+        "hide": 0,
+        "label": "Hourly pattern timezone",
+        "name": "timezone",
+        "options": [],
+        "query": "Europe/Amsterdam",
+        "skipUrlSync": false,
+        "type": "textbox"
+      }
+    ]
+  },
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "timeRangeUpdatedDuringEditOrView": false,
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "Homey · Household insights",
+  "uid": "homey-insights-v1",
+  "version": 3,
+  "weekStart": ""
+}
