@@ -148,6 +148,27 @@ OAuth web application with the exact callback URI ending in
 be an absolute path outside the application source, in an existing
 service-owned directory with permissions `0700`. Keep it separate from the
 Homey credential stores; it contains sensitive OAuth credentials.
+
+For example, set
+`GOOGLE_CALENDAR_TOKEN_FILE=/var/lib/homey-dashboard/google-calendar.json`.
+On the Pi, prepare the directory for `homey-dashboard.service` (substitute
+your service name if different):
+
+```sh
+SERVICE_USER=$(systemctl show -p User --value homey-dashboard.service)
+if [ -n "$SERVICE_USER" ] && id -gn "$SERVICE_USER" >/dev/null 2>&1; then
+  sudo install -d -o "$SERVICE_USER" -g "$(id -gn "$SERVICE_USER")" \
+    -m 0700 /var/lib/homey-dashboard &&
+    stat -c '%U:%G %a %n' /var/lib/homey-dashboard
+else
+  echo "Service user not found; check the service name." >&2
+fi
+```
+
+This adjusts ownership and permissions if the directory already exists. The
+app creates the token file when Google Calendar is connected. Ensure the
+service can write to the directory if systemd filesystem restrictions apply.
+
 Configure Google's consent screen and test users as required by your Google
 project, then use **Connect Google Calendar (read-only)** and choose the
 calendars to share on the dashboard. Selected events are visible to signed-in

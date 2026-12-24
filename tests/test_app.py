@@ -348,6 +348,18 @@ class HomeyDashboardTests(unittest.TestCase):
         response = self.client.post(endpoint, headers={"X-CSRF-Token": csrf}, base_url="https://dashboard.example")
         self.assertEqual(response.status_code, 503)
 
+    def test_controller_csp_allows_only_same_origin_connections(self):
+        _login, state = self.begin_login()
+        self.complete_login(state)
+        response = self.client.get("/controller", base_url="https://dashboard.example")
+        directives = {
+            parts[0]: parts[1:]
+            for directive in response.headers["Content-Security-Policy"].split(";")
+            if (parts := directive.split())
+        }
+        self.assertEqual(directives["default-src"], ["'none'"])
+        self.assertEqual(directives.get("connect-src"), ["'self'"])
+
     def test_controller_layout_requires_browser_auth_and_csrf_and_is_persisted(self):
         anonymous = self.client.put(
             "/api/v1/controller/layout",
