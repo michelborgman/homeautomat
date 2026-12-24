@@ -14,4 +14,4 @@ dependencies = [
 ]
 
 [tool.setuptools]
-py-modules = ["app", "intelligence"]
+py-modules = ["app", "controller", "google_calendar", "homey_control", "intelligence"]

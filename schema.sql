@@ -78,3 +78,29 @@ CREATE TABLE IF NOT EXISTS homey_observer_gaps (
 
 CREATE INDEX IF NOT EXISTS homey_observer_gaps_lookup_idx
     ON homey_observer_gaps (homey_id, gap_at DESC, id DESC);
+
+CREATE TABLE IF NOT EXISTS home_controller_layout (
+    singleton_id smallint PRIMARY KEY CHECK (singleton_id = 1),
+    layout jsonb NOT NULL,
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS home_controller_homey_credentials (
+    singleton_id smallint PRIMARY KEY CHECK (singleton_id = 1),
+    data text NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS home_controller_homey_pending (
+    state text PRIMARY KEY,
+    browser text NOT NULL,
+    auth text NOT NULL,
+    expires double precision NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS home_controller_homey_favorites (
+    homey text PRIMARY KEY,
+    data text NOT NULL
+);
+
+REVOKE ALL ON home_controller_homey_credentials, home_controller_homey_pending,
+    home_controller_homey_favorites FROM PUBLIC;

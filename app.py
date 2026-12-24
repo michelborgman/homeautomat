@@ -27,6 +27,16 @@ from intelligence import (
     json_safe,
     validate_ingest_events,
 )
+from controller import (
+    BuienradarClient,
+    DEFAULT_LAYOUT,
+    IntegrationUnavailable,
+    InvalidIntegrationInput,
+    VolumioClient,
+    validate_layout,
+)
+from homey_control import register_homey_control
+from google_calendar import register_google_calendar
 
 
 AUTHORIZATION_PATH = "/oauth2/authorise"
@@ -523,6 +533,20 @@ def _validate_configuration(app: Flask) -> None:
         app.config["HISTORY_RETENTION_DAYS"] < 1
     ):
         raise RuntimeError("HISTORY_RETENTION_DAYS must be a positive integer.")
+    try:
+        latitude = float(app.config["BUIENRADAR_LATITUDE"])
+        longitude = float(app.config["BUIENRADAR_LONGITUDE"])
+    except (TypeError, ValueError):
+        raise RuntimeError("Buienradar coordinates must be valid latitude/longitude values.") from None
+    if not (
+        math.isfinite(latitude)
+        and -90 <= latitude <= 90
+        and math.isfinite(longitude)
+        and -180 <= longitude <= 180
+    ):
+        raise RuntimeError("Buienradar coordinates must be valid latitude/longitude values.")
+    app.config["BUIENRADAR_LATITUDE"] = latitude
+    app.config["BUIENRADAR_LONGITUDE"] = longitude
 
 
 def create_app(config: dict | None = None) -> Flask:
@@ -540,6 +564,16 @@ def create_app(config: dict | None = None) -> Flask:
         HOMEY_HTTP_TIMEOUT=8.0,
         OAUTH_STATE_TTL=600,
         HISTORY_RETENTION_DAYS=int(os.environ.get("HISTORY_RETENTION_DAYS", "90")),
+        BUIENRADAR_LATITUDE=float(os.environ.get("BUIENRADAR_LATITUDE", "52.726")),
+        BUIENRADAR_LONGITUDE=float(os.environ.get("BUIENRADAR_LONGITUDE", "5.965")),
+        VOLUMIO_BASE_URL=os.environ.get("VOLUMIO_BASE_URL"),
+        HOMEY_CONTROL_CLIENT_ID=os.environ.get("HOMEY_CONTROL_CLIENT_ID"),
+        HOMEY_CONTROL_CLIENT_SECRET=os.environ.get("HOMEY_CONTROL_CLIENT_SECRET"),
+        HOMEY_CONTROL_REDIRECT_URI=os.environ.get("HOMEY_CONTROL_REDIRECT_URI"),
+        GOOGLE_CLIENT_ID=os.environ.get("GOOGLE_CLIENT_ID"),
+        GOOGLE_CLIENT_SECRET=os.environ.get("GOOGLE_CLIENT_SECRET"),
+        GOOGLE_REDIRECT_URI=os.environ.get("GOOGLE_REDIRECT_URI"),
+        GOOGLE_CALENDAR_TOKEN_FILE=os.environ.get("GOOGLE_CALENDAR_TOKEN_FILE"),
         START_MAINTENANCE=None,
         MAX_CONTENT_LENGTH=1_048_576,
         SESSION_COOKIE_NAME="homey_dashboard",
@@ -585,6 +619,18 @@ def create_app(config: dict | None = None) -> Flask:
     app.extensions["homey_maintenance_stop"] = threading.Event()
     app.extensions["homey_ingest_rate_lock"] = threading.Lock()
     app.extensions["homey_ingest_rate"] = {}
+    app.extensions["buienradar_client"] = BuienradarClient(
+        timeout=app.config["HOMEY_HTTP_TIMEOUT"]
+    )
+    app.extensions["volumio_client"] = None
+    app.extensions["volumio_client_error"] = None
+    if app.config["VOLUMIO_BASE_URL"]:
+        try:
+            app.extensions["volumio_client"] = VolumioClient(
+                app.config["VOLUMIO_BASE_URL"], timeout=4.0
+            )
+        except InvalidIntegrationInput as exc:
+            app.extensions["volumio_client_error"] = str(exc)
 
     if app.config["DATABASE_URL"]:
         try:
@@ -634,7 +680,7 @@ def create_app(config: dict | None = None) -> Flask:
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Content-Security-Policy"] = (
-            "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; "
+            "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
             "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
         )
         return response
@@ -1146,6 +1192,177 @@ def create_app(config: dict | None = None) -> Flask:
 
     def api_denied():
         return jsonify({"error": "unauthorized"}), 401
+
+    def controller_repository():
+        return get_repository()
+
+    def controller_csrf_valid():
+        expected = session.get("csrf_token")
+        supplied = request.headers.getlist("X-CSRF-Token")
+        return (
+            len(supplied) == 1
+            and isinstance(expected, str)
+            and hmac.compare_digest(supplied[0], expected)
+        )
+
+    register_homey_control(app, get_auth_record, controller_csrf_valid)
+    register_google_calendar(app, get_auth_record, controller_csrf_valid)
+
+    @app.get("/controller")
+    def controller_dashboard():
+        _auth_id, record = get_auth_record()
+        if record is None:
+            return redirect(url_for("login"))
+        repository = controller_repository()
+        layout = DEFAULT_LAYOUT
+        warning = None
+        if repository is None:
+            warning = "Shared layout storage is unavailable. Apply schema.sql and check the database."
+        else:
+            try:
+                layout = repository.controller_layout() or DEFAULT_LAYOUT
+                layout = validate_layout(layout)
+            except Exception as exc:
+                LOGGER.error("Controller layout query failed (%s).", type(exc).__name__)
+                layout = DEFAULT_LAYOUT
+                warning = "Saved layout could not be read; showing the default layout."
+        return render_template(
+            "controller.html",
+            csrf_token=csrf_token(),
+            layout=layout,
+            warning=warning,
+            volumio_configured=app.extensions["volumio_client"] is not None,
+            volumio_invalid=app.extensions["volumio_client_error"] is not None,
+        )
+
+    @app.get("/api/v1/controller/layout")
+    def controller_get_layout():
+        _auth_id, record = get_auth_record()
+        if record is None:
+            return api_denied()
+        repository = controller_repository()
+        if repository is None:
+            return jsonify({"error": "shared layout storage unavailable"}), 503
+        try:
+            saved_layout = repository.controller_layout() or DEFAULT_LAYOUT
+        except Exception as exc:
+            LOGGER.error("Controller layout query failed (%s).", type(exc).__name__)
+            return jsonify({"error": "shared layout storage unavailable"}), 503
+        try:
+            layout = validate_layout(saved_layout)
+        except InvalidIntegrationInput:
+            return jsonify({"error": "saved layout is invalid"}), 503
+        return jsonify(layout)
+
+    @app.put("/api/v1/controller/layout")
+    def controller_save_layout():
+        _auth_id, record = get_auth_record()
+        if record is None:
+            return api_denied()
+        if not controller_csrf_valid():
+            return jsonify({"error": "csrf validation failed"}), 400
+        try:
+            layout = validate_layout(request.get_json(silent=False))
+        except (InvalidIntegrationInput, TypeError, ValueError):
+            return jsonify({"error": "invalid layout"}), 400
+        repository = controller_repository()
+        if repository is None:
+            return jsonify({"error": "shared layout storage unavailable"}), 503
+        try:
+            repository.save_controller_layout(layout)
+        except Exception as exc:
+            if is_database_error(exc):
+                app.extensions["homey_database_error"] = type(exc).__name__
+            LOGGER.error("Controller layout save failed (%s).", type(exc).__name__)
+            return jsonify({"error": "shared layout storage unavailable"}), 503
+        return jsonify(layout)
+
+    @app.get("/api/v1/controller/weather")
+    def controller_weather():
+        _auth_id, record = get_auth_record()
+        if record is None:
+            return api_denied()
+        try:
+            data = app.extensions["buienradar_client"].current(
+                app.config["BUIENRADAR_LATITUDE"],
+                app.config["BUIENRADAR_LONGITUDE"],
+            )
+        except IntegrationUnavailable:
+            return jsonify({"error": "weather service unavailable"}), 503
+        return jsonify(data)
+
+    @app.get("/api/v1/controller/volumio/state")
+    def controller_volumio_state():
+        _auth_id, record = get_auth_record()
+        if record is None:
+            return api_denied()
+        player = app.extensions["volumio_client"]
+        if player is None:
+            return jsonify({"error": "Volumio is not configured"}), 503
+        try:
+            return jsonify(player.state())
+        except IntegrationUnavailable:
+            return jsonify({"error": "Volumio is unavailable"}), 503
+
+    @app.get("/api/v1/controller/volumio/browse")
+    def controller_volumio_browse():
+        _auth_id, record = get_auth_record()
+        if record is None:
+            return api_denied()
+        uris = request.args.getlist("uri")
+        if len(uris) > 1:
+            return jsonify({"error": "invalid browse location"}), 400
+        player = app.extensions["volumio_client"]
+        if player is None:
+            return jsonify({"error": "Volumio is not configured"}), 503
+        try:
+            return jsonify(player.browse(uris[0] if uris else ""))
+        except InvalidIntegrationInput:
+            return jsonify({"error": "invalid browse location"}), 400
+        except IntegrationUnavailable:
+            return jsonify({"error": "Volumio is unavailable"}), 503
+
+    @app.post("/api/v1/controller/volumio/command")
+    def controller_volumio_command():
+        _auth_id, record = get_auth_record()
+        if record is None:
+            return api_denied()
+        if not controller_csrf_valid():
+            return jsonify({"error": "csrf validation failed"}), 400
+        player = app.extensions["volumio_client"]
+        if player is None:
+            return jsonify({"error": "Volumio is not configured"}), 503
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or set(body) != {"command"}:
+            return jsonify({"error": "invalid playback command"}), 400
+        try:
+            result = player.command(body["command"])
+        except InvalidIntegrationInput:
+            return jsonify({"error": "playback command is not allowed"}), 400
+        except IntegrationUnavailable:
+            return jsonify({"error": "Volumio is unavailable"}), 503
+        return jsonify({"result": result})
+
+    @app.post("/api/v1/controller/volumio/play")
+    def controller_volumio_play():
+        _auth_id, record = get_auth_record()
+        if record is None:
+            return api_denied()
+        if not controller_csrf_valid():
+            return jsonify({"error": "csrf validation failed"}), 400
+        player = app.extensions["volumio_client"]
+        if player is None:
+            return jsonify({"error": "Volumio is not configured"}), 503
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or set(body) != {"location", "uri", "service", "type"}:
+            return jsonify({"error": "invalid music selection"}), 400
+        try:
+            player.play_from_browse(body["location"], body["uri"], body["service"], body["type"])
+        except InvalidIntegrationInput:
+            return jsonify({"error": "music selection is invalid or no longer available"}), 400
+        except IntegrationUnavailable:
+            return jsonify({"error": "Playback could not be confirmed; check the player before retrying."}), 503
+        return jsonify({"accepted": True})
 
     def api_database_unavailable():
         return jsonify({"error": "analysis database unavailable"}), 503

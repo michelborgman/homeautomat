@@ -362,6 +362,25 @@ class PostgresRepository:
         if missing:
             raise RuntimeError("Observer schema is missing; apply schema.sql first.")
 
+    def controller_layout(self) -> dict[str, Any]:
+        with self._connect(self.dsn) as connection:
+            row = connection.execute(
+                "SELECT layout FROM home_controller_layout WHERE singleton_id = 1"
+            ).fetchone()
+        return row[0] if row else None
+
+    def save_controller_layout(self, layout: dict[str, Any]) -> None:
+        with self._connect(self.dsn) as connection:
+            connection.execute(
+                """
+                INSERT INTO home_controller_layout (singleton_id, layout, updated_at)
+                VALUES (1, %s, now())
+                ON CONFLICT (singleton_id) DO UPDATE
+                SET layout = EXCLUDED.layout, updated_at = EXCLUDED.updated_at
+                """,
+                (json.dumps(layout),),
+            )
+
     def ingest_events(
         self,
         events: list[dict[str, Any]],
