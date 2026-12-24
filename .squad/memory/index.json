@@ -1,1 +1,12 @@
-[]
+[
+  {
+    "id": "d62e34ee-34e0-4b13-a78b-066267aae164",
+    "class": "DECISION",
+    "loadGuidance": "ALWAYS",
+    "title": "Controller table naming and database roles",
+    "path": ".squad/decisions/inbox/borgman-mich-l-via-copilot-controller-table-naming-and-database-roles-d62e34ee.md",
+    "status": "active",
+    "createdAt": "2026-12-23T20:03:33.384Z",
+    "updatedAt": "2026-12-23T20:03:33.384Z"
+  }
+]
