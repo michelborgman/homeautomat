@@ -3,6 +3,9 @@
 .squad/orchestration-log/
 .squad/log/
 .squad/decisions/inbox/
+.squad/memory/index.json
+.squad/memory/audit.jsonl
+.squad/memory/audit.jsonl.*
 .squad/sessions/
 .squad/.scratch/
 .squad/.cache/
