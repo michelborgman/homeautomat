@@ -10,28 +10,48 @@
   const message = element("p");
   message.setAttribute("role", "status");
   widget.replaceChildren(element("h2", "Homey controls"), message, root);
+  let connected = false;
+  let refreshing = false;
+  let polling = false;
+  let revision = 0;
+  let pendingWrites = 0;
+  let pollFailed = false;
+  let deviceViews = new Map();
 
   const api = async (path, body) => {
     const uncertain = "Homey did not confirm the request; an action may have completed. Check its state before retrying.";
+    const mutation = body !== undefined;
+    if (mutation) {
+      pendingWrites++;
+      revision++;
+    }
     let response;
     try {
-      response = await fetch(`/homey-control/${path}`, {
-        method: body === undefined ? "GET" : "POST",
-        cache: "no-store",
-        headers: body === undefined ? {} : {
-          "Content-Type": "application/json",
-          "X-CSRF-Token": document.body.dataset.csrf || "",
-        },
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      });
-    } catch {
-      throw new Error(body === undefined ? "Homey could not be reached." : uncertain);
+      try {
+        response = await fetch(`/homey-control/${path}`, {
+          method: mutation ? "POST" : "GET",
+          cache: "no-store",
+          headers: mutation ? {
+            "Content-Type": "application/json",
+            "X-CSRF-Token": document.body.dataset.csrf || "",
+          } : {},
+          ...(mutation ? { body: JSON.stringify(body) } : {}),
+        });
+      } catch {
+        throw new Error(mutation ? uncertain : "Homey could not be reached.");
+      }
+      const result = await response.json().catch(() => ({}));
+      if (mutation && (response.status === 408 || response.status >= 500)) throw new Error(uncertain);
+      if (!response.ok) throw new Error(result.error || (mutation ? uncertain : "Homey could not be reached."));
+      if ((path.startsWith("device/") || path.startsWith("flow/")) && result.ok !== true) throw new Error(uncertain);
+      return result;
+    } finally {
+      if (mutation) {
+        pendingWrites--;
+        revision++;
+        setTimeout(refreshStates, 1500);
+      }
     }
-    const result = await response.json().catch(() => ({}));
-    if (body !== undefined && (response.status === 408 || response.status >= 500)) throw new Error(uncertain);
-    if (!response.ok) throw new Error(result.error || (body === undefined ? "Homey could not be reached." : uncertain));
-    if ((path.startsWith("device/") || path.startsWith("flow/")) && result.ok !== true) throw new Error(uncertain);
-    return result;
   };
   const button = (label, action) => {
     const node = element("button", label);
@@ -53,6 +73,16 @@
     window.location.assign(url.href);
   };
   const refresh = async () => {
+    revision++;
+    refreshing = true;
+    connected = false;
+    try {
+      await render();
+    } finally {
+      refreshing = false;
+    }
+  };
+  const render = async () => {
     root.replaceChildren();
     const status = await api("status");
     if (status.status === "setup_required") {
@@ -70,18 +100,24 @@
     }
     root.append(button("Reconnect controls", connect));
     const data = await api("catalog");
+    connected = true;
     message.textContent = "";
+    pollFailed = false;
+    deviceViews = new Map();
     const selectedDevices = new Set(data.favorites.devices);
     const selectedFlows = new Set(data.favorites.flows);
     const panel = element("div");
     for (const device of data.devices.filter((item) => selectedDevices.has(item.id))) {
       const row = element("div");
+      const view = { device, onoff: null, dim: null, dirty: false, status: element("span") };
+      deviceViews.set(device.id, view);
       row.append(element("strong", device.name));
       if (typeof device.values.onoff === "boolean") {
-        row.append(button(device.values.onoff ? "Turn off" : "Turn on", async () => {
+        view.onoff = button(device.values.onoff ? "Turn off" : "Turn on", async () => {
           await api(`device/${encodeURIComponent(device.id)}`, { capability: "onoff", value: !device.values.onoff });
           await refresh();
-        }));
+        });
+        row.append(view.onoff);
       } else {
         row.append(element("span", " State unavailable"));
       }
@@ -92,12 +128,15 @@
         dim.max = "100";
         dim.value = String(Math.round(device.values.dim * 100));
         dim.setAttribute("aria-label", `Brightness for ${device.name}`);
+        dim.addEventListener("input", () => { view.dirty = true; });
+        view.dim = dim;
         row.append(dim, button("Set brightness", async () => {
           await api(`device/${encodeURIComponent(device.id)}`, { capability: "dim", value: Number(dim.value) / 100 });
           await refresh();
         }));
       }
-      if (!device.available) row.append(element("span", " Unavailable"));
+      view.status.textContent = device.available ? "" : " Unavailable";
+      row.append(view.status);
       panel.append(row);
     }
     for (const flow of data.flows.filter((item) => selectedFlows.has(`${item.kind}:${item.id}`))) {
@@ -133,5 +172,49 @@
     }));
     root.append(settings, button("Refresh", refresh));
   };
+  const refreshStates = async () => {
+    if (document.hidden || !connected || refreshing || polling || pendingWrites) return;
+    polling = true;
+    const started = revision;
+    try {
+      const data = await api("catalog");
+      if (revision !== started || refreshing || pendingWrites) return;
+      const devices = new Map(data.devices.map((device) => [device.id, device]));
+      for (const [id, view] of deviceViews) {
+        const latest = devices.get(id);
+        if (!latest) {
+          view.status.textContent = " State unavailable";
+          if (view.onoff) view.onoff.disabled = true;
+          if (view.dim) view.dim.disabled = true;
+          continue;
+        }
+        view.device.values = latest.values;
+        view.status.textContent = latest.available ? "" : " Unavailable";
+        if (view.onoff) {
+          const known = typeof latest.values.onoff === "boolean";
+          view.onoff.disabled = !known;
+          view.onoff.textContent = known ? (latest.values.onoff ? "Turn off" : "Turn on") : "State unavailable";
+        }
+        if (view.dim) {
+          const known = typeof latest.values.dim === "number";
+          view.dim.disabled = !known;
+          if (known && !view.dirty && document.activeElement !== view.dim) {
+            view.dim.value = String(Math.round(latest.values.dim * 100));
+          }
+        }
+      }
+      if (pollFailed) message.textContent = "";
+      pollFailed = false;
+    } catch (error) {
+      if (revision === started) {
+        message.textContent = `Homey state could not be refreshed. ${error.message}`;
+        pollFailed = true;
+      }
+    } finally {
+      polling = false;
+    }
+  };
+  setInterval(refreshStates, 15000);
+  document.addEventListener("visibilitychange", refreshStates);
   refresh().catch((error) => { message.textContent = error.message; });
 })();

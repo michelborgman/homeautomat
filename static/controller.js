@@ -10,6 +10,9 @@
   };
   let layout = null;
   let editing = false;
+  let musicRequestId = 0;
+  let musicReadInFlight = false;
+  let musicActionPending = false;
 
   const showError = (message) => {
     errorBox.textContent = message;
@@ -203,16 +206,8 @@
           play.type = "button";
           play.textContent = `▶ ${item.title || item.name} (keeps queue)`;
           play.addEventListener("click", async () => {
-            try {
-              clearError();
-              await request("/api/v1/controller/volumio/play", {
-                method: "POST",
-                body: JSON.stringify({ location: uri, uri: item.uri, service: item.service, type: item.type }),
-              });
-              await loadMusic(false);
-            } catch (error) {
-              showError(error.message);
-            }
+            await musicAction("/api/v1/controller/volumio/play",
+              { location: uri, uri: item.uri, service: item.service, type: item.type }, play);
           });
           row.append(play);
         } else if (["song", "song-with-favourites", "track"].includes(item.type)) {
@@ -242,8 +237,11 @@
         : "Volumio LAN address not configured.";
       return;
     }
+    const requestId = ++musicRequestId;
+    musicReadInFlight = true;
     try {
       const state = await request("/api/v1/controller/volumio/state");
+      if (requestId !== musicRequestId || musicActionPending) return;
       document.querySelector("#track-title").textContent = state.title || "Nothing playing";
       document.querySelector("#track-detail").textContent =
         [state.artist, state.album, state.status].filter(Boolean).join(" · ") || "Volumio";
@@ -252,24 +250,45 @@
       play.setAttribute("aria-label", state.status === "play" ? "Pause playback" : "Start playback");
       if (refreshBrowse) await renderBrowse("");
     } catch {
-      document.querySelector("#track-detail").textContent = "Volumio is not reachable.";
+      if (requestId === musicRequestId && !musicActionPending) {
+        document.querySelector("#track-detail").textContent = "Volumio is not reachable.";
+      }
+    } finally {
+      if (requestId === musicRequestId) musicReadInFlight = false;
+    }
+  };
+
+  const refreshMusic = () => {
+    if (!document.hidden && !musicActionPending && !musicReadInFlight) loadMusic(false);
+  };
+
+  const musicAction = async (path, payload, button) => {
+    if (musicActionPending) return;
+    musicActionPending = true;
+    ++musicRequestId;
+    button.disabled = true;
+    try {
+      clearError();
+      await request(path, { method: "POST", body: JSON.stringify(payload) });
+    } catch (error) {
+      showError(`${error.message} Playback may have changed; check its state before retrying.`);
+    } finally {
+      musicActionPending = false;
+      button.disabled = false;
+      await loadMusic(false);
+      setTimeout(refreshMusic, 1500);
     }
   };
 
   document.querySelectorAll("[data-command]").forEach((button) => {
     button.addEventListener("click", async () => {
-      try {
-        clearError();
-        await request("/api/v1/controller/volumio/command", {
-          method: "POST",
-          body: JSON.stringify({ command: button.dataset.command }),
-        });
-        await loadMusic();
-      } catch (error) {
-        showError(error.message);
-      }
+      await musicAction("/api/v1/controller/volumio/command", { command: button.dataset.command }, button);
     });
   });
+  if (body.dataset.volumio === "true") {
+    setInterval(refreshMusic, 5000);
+    document.addEventListener("visibilitychange", refreshMusic);
+  }
 
   document.querySelector("#today-label").textContent = new Intl.DateTimeFormat(undefined, {
     weekday: "long", month: "long", day: "numeric",
