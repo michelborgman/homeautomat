@@ -93,7 +93,8 @@ in again; this does not remove the Homey app or its outbox.
 
 The separate `/controller` page is a touch-first home overview. It includes a
 shared, editable card layout stored in PostgreSQL, a read-only Buienradar
-weather card, and Volumio status, browsing, and explicit playback buttons.
+weather card, and Volumio status, browsing, and explicit playback buttons. Its
+dark, responsive presentation adapts to tablet and smaller screens.
 The layout supports Weather, Calendar, Homey, Music, and Insights blocks; it
 does not add movie suggestions. The existing `/` device view, observer API,
 and Grafana dashboard are unchanged.
@@ -122,7 +123,11 @@ endpoint, which starts playback without clearing the current queue. The server v
 is still in the selected browse listing before sending it; a timeout may mean
 playback started even though the response was lost. Qobuz and Spotify listings depend on
 the installed Volumio plugins and their own authorization; the dashboard does
-not ask for a second Spotify login.
+not ask for a second Spotify login. While the dashboard is visible, the player
+state refreshes every five seconds and after playback actions, without
+resetting the current music-browse location. It also refreshes when the
+dashboard becomes visible again. Playback progress appears when Volumio
+provides a valid position and duration.
 
 The existing Homey OAuth path remains read-only. To enable Homey controls,
 create a **separate** Homey OAuth application with `homey.device.readonly`,
@@ -139,7 +144,10 @@ Sign in to the dashboard with the same Homey account, select the Homey, and
 use **Connect controls**. Choose shared favorites explicitly before operating
 them. Only selected lights and sockets with supported capabilities and selected
 manually triggerable Flows can be controlled. Do not log OAuth callback query
-strings in a reverse proxy or other access logs.
+strings in a reverse proxy or other access logs. While the dashboard is
+visible, favorite device states refresh every 15 seconds, after actions, and
+when returning to the dashboard. Unsaved brightness and favorite selections
+are preserved during automatic state refreshes.
 
 For Google Calendar, enable the Google Calendar API and configure a Google
 OAuth web application with the exact callback URI ending in
@@ -695,12 +703,13 @@ Run the focused tests with:
 
 ```sh
 .venv/bin/python -m unittest discover -s tests -v
+node --test tests/test_controller_ui.js tests/test_homey_control_ui.js
 cd homey-app && npm test
 ```
 
-Python tests use a local fake Homey HTTP server; Node tests use fake SDK
-emitters and local HTTP/TLS receivers. They do not contact Homey or Athom
-Cloud.
+Python tests use a local fake Homey HTTP server; Node tests use fake browser
+responses, SDK emitters and local HTTP/TLS receivers. They do not contact Homey
+or Athom Cloud.
 The PostgreSQL change-history, retention, recovery, and API-payload tests need a
 disposable isolated PostgreSQL database with `schema.sql` applied. Set
 `HOMEY_TEST_DATABASE_URL` (using private libpq credentials as needed) only for
