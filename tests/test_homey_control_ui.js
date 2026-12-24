@@ -18,10 +18,13 @@ function harness() {
     append(...children) { this.children.push(...children); }
     replaceChildren(...children) { this.children = children; }
     get childNodes() { return this.children; }
+    querySelector() { return null; }
     setAttribute(name, value) { this[name] = value; }
     addEventListener(name, callback) { this.listeners[name] = callback; }
   }
   const widget = new Element("article");
+  const header = new Element("header");
+  widget.querySelector = (selector) => selector === ".card-head" ? header : null;
   const listeners = {};
   const intervals = [];
   const timeouts = [];
@@ -70,7 +73,7 @@ function harness() {
     return result;
   };
   return {
-    document, intervals, timeouts, listeners, calls, nodes,
+    document, intervals, timeouts, listeners, calls, nodes, header,
     button: (label) => nodes().find((node) => node.tag === "button" && node.textContent === label),
     setState: (value) => { state = value; },
     setCatalogRequest: (value) => { catalogRequest = value; },
@@ -83,18 +86,24 @@ test("Homey refreshes device state without discarding brightness or favorites ed
   await flush();
   assert.equal(ui.intervals[0].delay, 15000);
   assert.ok(ui.button("Turn off"), JSON.stringify(ui.nodes().map((node) => [node.tag, node.textContent])));
+  assert.ok(ui.nodes().includes(ui.header));
+  assert.equal(ui.button("Turn off")["aria-label"], "Turn off Light");
   const dim = ui.nodes().find((node) => node.type === "range");
+  const brightness = ui.nodes().find((node) => node.className === "brightness-value");
   const settings = ui.nodes().find((node) => node.tag === "details");
   const checkbox = ui.nodes().find((node) => node.type === "checkbox");
   dim.value = "73";
   dim.listeners.input();
+  assert.equal(brightness.textContent, "73%");
   settings.open = true;
   checkbox.checked = false;
 
   ui.setState({ onoff: false, dim: 0.2 });
   await ui.intervals[0].callback();
   assert.ok(ui.button("Turn on"));
+  assert.equal(ui.button("Turn on")["aria-label"], "Turn on Light");
   assert.equal(dim.value, "73");
+  assert.equal(brightness.textContent, "73%");
   assert.equal(settings.open, true);
   assert.equal(checkbox.checked, false);
 

@@ -93,7 +93,8 @@ in again; this does not remove the Homey app or its outbox.
 
 The separate `/controller` page is a touch-first home overview. It includes a
 shared, editable card layout stored in PostgreSQL, a read-only Buienradar
-weather card, and Volumio status, browsing, and explicit playback buttons.
+weather card, and Volumio status, browsing, and explicit playback buttons. Its
+dark, responsive presentation adapts to tablet and smaller screens.
 The layout supports Weather, Calendar, Homey, Music, and Insights blocks; it
 does not add movie suggestions. The existing `/` device view, observer API,
 and Grafana dashboard are unchanged.
@@ -125,7 +126,8 @@ the installed Volumio plugins and their own authorization; the dashboard does
 not ask for a second Spotify login. While the dashboard is visible, the player
 state refreshes every five seconds and after playback actions, without
 resetting the current music-browse location. It also refreshes when the
-dashboard becomes visible again.
+dashboard becomes visible again. Playback progress appears when Volumio
+provides a valid position and duration.
 
 The existing Homey OAuth path remains read-only. To enable Homey controls,
 create a **separate** Homey OAuth application with `homey.device.readonly`,

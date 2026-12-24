@@ -6,7 +6,7 @@ const vm = require("node:vm");
 const source = fs.readFileSync("static/controller.js", "utf8");
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
-function harness() {
+function harness({ oldTemplate = false } = {}) {
   class Element {
     constructor() {
       this.dataset = {};
@@ -44,7 +44,7 @@ function harness() {
   const document = {
     body,
     hidden: false,
-    querySelector: get,
+    querySelector: (selector) => oldTemplate && selector === "#track-progress" ? null : get(selector),
     querySelectorAll: (selector) => selector === "[data-command]" ? [toggle, next] : [],
     createElement: () => new Element(),
     addEventListener: (name, callback) => { listeners[name] = callback; },
@@ -147,4 +147,34 @@ test("playing a browsed item refreshes state without replacing the browse listin
   });
   assert.equal(ui.get("#track-title").textContent, "Selected song");
   assert.equal(browse.children[0], row);
+});
+
+test("playback progress uses real Volumio timing and hides unavailable or invalid data", async () => {
+  const ui = harness();
+  await flush();
+  assert.equal(ui.get("#track-progress").hidden, true);
+  ui.setState({ title: "Track", status: "play", seek: 102000, duration: 250 });
+  ui.intervals[0].callback();
+  await flush();
+  assert.equal(ui.get("#track-progress").hidden, false);
+  assert.equal(ui.get("#progress-fill").style.width, "41%");
+  assert.equal(ui.get("#track-elapsed").textContent, "1:42");
+  assert.equal(ui.get("#track-duration").textContent, "4:10");
+  assert.equal(ui.get("#progress-track")["aria-valuetext"], "1:42 of 4:10");
+  ui.setState({ title: "Live stream", status: "play", seek: 1000, duration: 0 });
+  ui.intervals[0].callback();
+  await flush();
+  assert.equal(ui.get("#track-progress").hidden, true);
+});
+
+test("player state continues to work during a template and script rollout", async () => {
+  const ui = harness({ oldTemplate: true });
+  await flush();
+  assert.equal(ui.get("#track-title").textContent, "First track");
+  assert.equal(ui.toggle["aria-label"], "Pause playback");
+  ui.setState({ title: "Next track", status: "pause", seek: 1000, duration: 200 });
+  ui.intervals[0].callback();
+  await flush();
+  assert.equal(ui.get("#track-title").textContent, "Next track");
+  assert.equal(ui.toggle["aria-label"], "Start playback");
 });

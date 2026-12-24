@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-    <meta name="theme-color" content="#172d43">
+    <meta name="theme-color" content="#090f18">
     <title>Home · Household</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='controller.css') }}">
     <script src="{{ url_for('static', filename='controller.js') }}" defer></script>
@@ -14,7 +14,7 @@
     <main class="shell">
       <header class="topbar">
         <a class="brand" href="{{ url_for('dashboard') }}" aria-label="Home dashboard">
-          <span class="brand-mark">H</span><span>home<span class="brand-light">base</span></span>
+          <span class="brand-mark" aria-hidden="true">⌂</span><span>home<span class="brand-light">base</span></span>
         </a>
         <div class="top-actions">
           <span class="live"><i></i> HOME · PRIVATE</span>
@@ -24,9 +24,9 @@
 
       <section class="welcome">
         <div>
-          <p class="eyebrow">YOUR HOUSE, AT A GLANCE</p>
-          <h1>A little more <em>at home.</em></h1>
-          <p class="welcome-copy">A calm place for the things that keep your home humming.</p>
+          <p class="eyebrow">YOUR SPACE, AT A GLANCE</p>
+          <h1>Good to be home.</h1>
+          <p class="welcome-copy">All the little things, in one place.</p>
         </div>
         <div class="date-chip"><span class="sun">☼</span><span id="today-label">Today, at home</span></div>
       </section>
@@ -36,30 +36,39 @@
 
       <section class="layout" id="layout" aria-label="Home dashboard">
         <article class="card weather-card" data-widget="weather">
-          <div class="card-head"><span class="kicker">OUTSIDE, RIGHT NOW</span><span class="card-icon">☀</span></div>
-          <div class="weather-main"><span class="temperature" id="temperature">—°</span><span class="weather-description" id="weather-description">Checking the sky…</span></div>
+          <div class="card-head"><span class="kicker">OUTSIDE TODAY</span><span class="source-label">Buienradar</span></div>
+          <div class="weather-main">
+            <svg class="weather-symbol" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="weather-sun" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ffe79b"/><stop offset="1" stop-color="#ffad5c"/></linearGradient><linearGradient id="weather-cloud" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#f6fbff"/><stop offset="1" stop-color="#a8d7e9"/></linearGradient></defs><circle cx="40" cy="21" r="13" fill="url(#weather-sun)"/><path d="M17 49a10 10 0 0 1-1-20 15 15 0 0 1 28-2 11 11 0 0 1 1 22Z" fill="url(#weather-cloud)"/></svg>
+            <span class="temperature" id="temperature">—°</span><span class="weather-description" id="weather-description">Checking the sky…</span>
+          </div>
           <p class="muted" id="weather-station">Blokzijl · Buienradar</p>
           <div class="forecast" id="forecast" aria-label="Five day forecast"></div>
         </article>
 
         <article class="card calendar-card" data-widget="calendar">
-          <div class="card-head"><span class="kicker">THE DAY AHEAD</span><span class="card-icon calendar-icon">▦</span></div>
+          <div class="card-head"><span class="kicker">THE DAYS AHEAD</span><span class="source-label">Google Calendar · read-only</span></div>
           <h2>Calendar</h2>
           <p class="muted">Google Calendar access is not connected yet. Add a read-only Google OAuth client to enable calendar and calendar selection.</p>
           <span class="setup-tag">READ-ONLY · SETUP REQUIRED</span>
         </article>
 
         <article class="card homey-card" data-widget="homey">
-          <div class="card-head"><span class="kicker">YOUR HOMEY</span><span class="card-icon homey-icon">⌂</span></div>
+          <div class="card-head"><span class="kicker">YOUR HOME</span><span class="source-label">Homey</span></div>
           <h2>Room for the everyday</h2>
           <p class="muted">Your existing Homey sign-in remains read-only. Device favorites, controls and Flow actions are not enabled until a separate Homey write app and explicit allow-list are configured.</p>
           <a class="subtle-link" href="{{ url_for('dashboard') }}">View connected devices <span>↗</span></a>
         </article>
 
         <article class="card music-card" data-widget="volumio">
-          <div class="card-head"><span class="kicker">NOW PLAYING</span><span class="card-icon music-icon">♫</span></div>
+          <div class="card-head"><span class="kicker">LISTENING ROOM</span><span class="source-label">Volumio</span></div>
           <div class="track-art" aria-hidden="true">♫</div>
           <div class="track-info"><h2 id="track-title">Your listening room</h2><p class="muted" id="track-detail">Connect Volumio to see what's playing.</p></div>
+          <div class="track-progress" id="track-progress" hidden>
+            <div class="progress-track" id="progress-track" role="progressbar" aria-label="Playback position" aria-valuemin="0" aria-valuemax="100">
+              <span id="progress-fill"></span>
+            </div>
+            <div class="progress-times"><span id="track-elapsed"></span><span id="track-duration"></span></div>
+          </div>
           <div class="player-controls" aria-label="Playback controls">
             <button type="button" data-command="prev" aria-label="Previous track">Ⅱ◀</button>
             <button type="button" class="play-control" data-command="toggle" aria-label="Toggle playback">▶</button>
