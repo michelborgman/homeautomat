@@ -685,7 +685,7 @@ const button = (label) => nodes().find((node) => node.tag === "button" && node.t
         self.assertEqual(result.returncode, 0, result.stderr)
 
     @unittest.skipUnless(shutil.which("node"), "Node is required for isolated UI execution")
-    def test_ui_three_weeks_local_boundaries_navigation_and_stale_responses(self):
+    def test_ui_two_weeks_local_boundaries_navigation_and_stale_responses(self):
         script = r"""
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -734,9 +734,9 @@ const respond = (index, events = [], truncated = false) =>
   await tick();
   const query = new URL(requests[0].url, "http://localhost").searchParams;
   assert.equal(query.get("start"), new RealDate(2026, 11, 28).toISOString());
-  assert.equal(query.get("end"), new RealDate(2027, 0, 18).toISOString());
-  assert.equal(nodes().filter((n) => n.className === "calendar-week").length, 3);
-  assert.equal(nodes().filter((n) => n.className && n.className.startsWith("calendar-day")).length, 21);
+  assert.equal(query.get("end"), new RealDate(2027, 0, 11).toISOString());
+  assert.equal(nodes().filter((n) => n.className === "calendar-week").length, 2);
+  assert.equal(nodes().filter((n) => n.className && n.className.startsWith("calendar-day")).length, 14);
   assert.ok(day("Tuesday 29 Dec"));
   assert.equal(day("Tuesday 29 Dec")["aria-current"], "date");
   assert.ok(text(day("Tuesday 29 Dec")).includes("Today"));
@@ -765,7 +765,7 @@ const respond = (index, events = [], truncated = false) =>
   assert.ok(text(day("Wednesday 30 Dec")).includes("Overnight"));
   assert.ok(!text(day("Thursday 31 Dec")).includes("Overnight"));
   assert.equal(day("Monday 28 Dec").children[1].children.length, 0);
-  now = "2024-02-15T12:00:00";
+  now = "2024-02-22T12:00:00";
   const leap = button("Today").listeners.click();
   await tick();
   respond(3);
@@ -773,28 +773,28 @@ const respond = (index, events = [], truncated = false) =>
   assert.ok(day("Thursday 29 Feb"));
   assert.ok(nodes().some((n) => n.textContent === "Week 9"));
   const leapQuery = new URL(requests[3].url, "http://localhost").searchParams;
-  assert.equal(leapQuery.get("start"), new RealDate(2024, 1, 12).toISOString());
+  assert.equal(leapQuery.get("start"), new RealDate(2024, 1, 19).toISOString());
   assert.equal(leapQuery.get("end"), new RealDate(2024, 2, 4).toISOString());
-  now = "2024-03-15T12:00:00";
+  now = "2024-03-22T12:00:00";
   const dst = button("Today").listeners.click();
   await tick();
   respond(4, [{ summary: "Spans days", start: new RealDate(2024, 2, 30, 23).toISOString(),
     end: new RealDate(2024, 3, 1, 1).toISOString(), all_day: false }]);
   await dst;
   const dstQuery = new URL(requests[4].url, "http://localhost").searchParams;
-  assert.equal(dstQuery.get("start"), new RealDate(2024, 2, 11).toISOString());
+  assert.equal(dstQuery.get("start"), new RealDate(2024, 2, 18).toISOString());
   assert.equal(dstQuery.get("end"), new RealDate(2024, 3, 1).toISOString());
   assert.ok(text(day("Saturday 30 Mar")).includes("Spans days"));
   assert.ok(text(day("Sunday 31 Mar")).includes("Spans days"));
-  now = "2024-03-18T00:01:00";
+  now = "2024-03-25T00:01:00";
   dateTimer();
   await tick();
   const rollover = new URL(requests[5].url, "http://localhost").searchParams;
-  assert.equal(rollover.get("start"), new RealDate(2024, 2, 18).toISOString());
+  assert.equal(rollover.get("start"), new RealDate(2024, 2, 25).toISOString());
   respond(5);
   await tick();
-  assert.equal(day("Monday 18 Mar")["aria-current"], "date");
-  assert.ok(!day("Friday 15 Mar"));
+  assert.equal(day("Monday 25 Mar")["aria-current"], "date");
+  assert.ok(!day("Friday 22 Mar"));
 })().catch((error) => { console.error(error); process.exitCode = 1; });
 """
         for zone in ("Europe/Amsterdam", "America/Los_Angeles", "Pacific/Kiritimati"):

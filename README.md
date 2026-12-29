@@ -112,7 +112,7 @@ today's and tomorrow's. Set `ROVA_POSTALCODE` (for example `1234AB`),
 `ROVA_HOUSE_NUMBER`, and optionally `ROVA_ADDITION` to enable it. The server
 sends that address only to ROVA and caches the calendar for one hour.
 
-The News block shows five front-page headlines from the public de Volkskrant
+The News block shows ten front-page headlines from the public de Volkskrant
 RSS feed, fetched by the server and cached for five minutes. No Volkskrant
 account or password is used or stored; a headline opens on volkskrant.nl, where
 your own browser sign-in applies.
@@ -205,7 +205,7 @@ service can write to the directory if systemd filesystem restrictions apply.
 Configure Google's consent screen and test users as required by your Google
 project, then use **Connect Google Calendar (read-only)** and choose the
 calendars to share on the dashboard. Selected events are visible to signed-in
-dashboard users in a three-week grid starting on the current Monday, with ISO
+dashboard users in a two-week grid starting on the current Monday, with ISO
 week numbers and a clearly marked today. Navigate by week or reset with Today;
 times use the browser's local time zone. At most 50 events are shown
 across the selected calendars; a warning appears if more may be missing.

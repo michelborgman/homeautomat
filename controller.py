@@ -200,7 +200,7 @@ class NewsClient:
             except (TypeError, ValueError):
                 published = None
             items.append({"title": title, "link": link, "published": published})
-            if len(items) == 5:
+            if len(items) == 10:
                 break
         if not items:
             raise IntegrationUnavailable("News service returned no headlines.")

@@ -15,7 +15,7 @@
   events.className = "calendar-scroll";
   events.setAttribute("role", "region");
   events.setAttribute("tabindex", "0");
-  events.setAttribute("aria-label", "Google Calendar three week view");
+  events.setAttribute("aria-label", "Google Calendar two week view");
   const header = card.querySelector(".card-head");
   card.replaceChildren(...(header ? [header] : []), heading, message, controls, events, settings);
   const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -85,7 +85,7 @@
     const yearStart = new Date(Date.UTC(thursday.getUTCFullYear(), 0, 1));
     return Math.ceil(((thursday - yearStart) / 86400000 + 1) / 7);
   };
-  const gridWindow = () => [startWeek, addDays(startWeek, 21)];
+  const gridWindow = () => [startWeek, addDays(startWeek, 14)];
   const renderGrid = (start, end, items) => {
     events.replaceChildren();
     const grid = document.createElement("div");
