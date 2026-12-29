@@ -33,6 +33,7 @@ from controller import (
     IntegrationUnavailable,
     InvalidIntegrationInput,
     NewsClient,
+    WasteClient,
     VolumioClient,
     validate_layout,
 )
@@ -568,6 +569,9 @@ def create_app(config: dict | None = None) -> Flask:
         BUIENRADAR_LATITUDE=float(os.environ.get("BUIENRADAR_LATITUDE", "52.726")),
         BUIENRADAR_LONGITUDE=float(os.environ.get("BUIENRADAR_LONGITUDE", "5.965")),
         VOLUMIO_BASE_URL=os.environ.get("VOLUMIO_BASE_URL"),
+        ROVA_POSTALCODE=os.environ.get("ROVA_POSTALCODE"),
+        ROVA_HOUSE_NUMBER=os.environ.get("ROVA_HOUSE_NUMBER"),
+        ROVA_ADDITION=os.environ.get("ROVA_ADDITION"),
         HOMEY_CONTROL_CLIENT_ID=os.environ.get("HOMEY_CONTROL_CLIENT_ID"),
         HOMEY_CONTROL_CLIENT_SECRET=os.environ.get("HOMEY_CONTROL_CLIENT_SECRET"),
         HOMEY_CONTROL_REDIRECT_URI=os.environ.get("HOMEY_CONTROL_REDIRECT_URI"),
@@ -626,6 +630,18 @@ def create_app(config: dict | None = None) -> Flask:
     app.extensions["news_client"] = NewsClient(
         timeout=app.config["HOMEY_HTTP_TIMEOUT"]
     )
+    app.extensions["waste_client"] = None
+    app.extensions["waste_client_error"] = None
+    if app.config["ROVA_POSTALCODE"] or app.config["ROVA_HOUSE_NUMBER"]:
+        try:
+            app.extensions["waste_client"] = WasteClient(
+                app.config["ROVA_POSTALCODE"],
+                app.config["ROVA_HOUSE_NUMBER"],
+                app.config["ROVA_ADDITION"],
+                timeout=app.config["HOMEY_HTTP_TIMEOUT"],
+            )
+        except InvalidIntegrationInput as exc:
+            app.extensions["waste_client_error"] = str(exc)
     app.extensions["volumio_client"] = None
     app.extensions["volumio_client_error"] = None
     if app.config["VOLUMIO_BASE_URL"]:
@@ -1304,6 +1320,21 @@ def create_app(config: dict | None = None) -> Flask:
             data = app.extensions["news_client"].headlines()
         except IntegrationUnavailable:
             return jsonify({"error": "news service unavailable"}), 503
+        return jsonify(data)
+
+    @app.get("/api/v1/controller/waste")
+    def controller_waste():
+        _auth_id, record = get_auth_record()
+        if record is None:
+            return api_denied()
+        calendar = app.extensions["waste_client"]
+        if calendar is None:
+            error = app.extensions["waste_client_error"] or "Waste collection address not configured."
+            return jsonify({"error": error}), 503
+        try:
+            data = calendar.upcoming()
+        except IntegrationUnavailable:
+            return jsonify({"error": "Waste calendar is unavailable right now."}), 503
         return jsonify(data)
 
     @app.get("/api/v1/controller/volumio/state")

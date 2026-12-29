@@ -44,7 +44,18 @@ button:disabled { opacity: .6; cursor: default; }
 .date-chip { justify-content: flex-start; gap: 9px; color: #c3d1dd; font-size: 13px; font-weight: 600; }
 .sun { color: #f8cc79; font-size: 22px; }
 .layout { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: stretch; }
-.card[data-size="large"], .card[data-size="wide"] { grid-column: 1 / -1; }
+.card[data-size="large"], .card[data-size="wide"] { grid-column: 1/-1; }
+/* The blocks before and after stack in the column beside it. */
+.card.spans-rows { grid-row: span 2; }
+.waste-status { margin: 12px 0; font-size: 14px; font-weight: 650; line-height: 1.35; }
+.waste-status.is-soon { color: #ffd27a; }
+.waste-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; margin: 0; padding: 0; list-style: none; text-align: center; }
+.waste-list li { padding: 8px 0; border: 1px solid transparent; border-radius: 12px; }
+.waste-list li.is-soon { border-color: #ffd27a8c; background: #ffd27a1f; }
+.waste-list img { display: block; width: min(46px, 85%); margin: 0 auto 7px; }
+.waste-list span, .waste-list b { display: block; font-size: 12px; }
+.waste-list span { color: #bdd0dc; }
+.waste-list b { color: #f1fbff; white-space: nowrap; }
 .news-list { margin: 8px 0 0; padding: 0; list-style: none; }
 .news-list li { display: flex; gap: 10px; align-items: baseline; border-top: 1px solid var(--line); }
 .news-list li:first-child { border-top: 0; }
@@ -92,7 +103,7 @@ button:disabled { opacity: .6; cursor: default; }
 .weather-card > .muted { position: relative; z-index: 1; margin: 12px 0 18px; }
 .forecast { position: relative; z-index: 1; display: flex; gap: 8px; margin-top: auto; padding-top: 12px; border-top: 1px solid #c8eff52b; }
 .forecast-day { flex: 1; color: #bdd0dc; font-size: 11px; }
-.weather-card[data-size="small"] .forecast-day > span:first-child, .weather-card[data-size="medium"] .forecast-day > span:first-child { display: block; min-height: 3em; }
+.weather-card[data-size="small"] .forecast-day > span:first-child, .weather-card[data-size="medium"] .forecast-day > span:first-child { display: block; min-height: 3em; white-space: pre-line; }
 .forecast-icon { display: block; margin-top: 5px; font-size: 22px; line-height: 1.2; }
 .forecast-day b { display: block; margin-top: 4px; color: #f1fbff; font-size: 12px; }
 .calendar-card .muted, .insight-card .muted { margin: 6px 0 14px; line-height: 1.5; }
@@ -185,6 +196,7 @@ footer { gap: 16px; margin-top: 20px; padding: 10px 2px 0; color: #b1c3d0; font-
 }
 @media (max-width: 700px) {
   .layout { grid-template-columns: minmax(0, 1fr); }
+  .card.spans-rows { grid-row: auto; }
 }
 @media (max-width: 600px) {
   .shell { padding: 20px 16px 24px; }

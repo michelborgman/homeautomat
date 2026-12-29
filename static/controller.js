@@ -4,6 +4,7 @@
   const nameByType = {
     weather: "Weather",
     news: "News",
+    waste: "Waste collection",
     calendar: "Calendar",
     homey: "Homey",
     volumio: "Music",
@@ -51,6 +52,9 @@
       card.style.order = index;
       card.classList.remove("hidden");
     }
+    const isHalf = (block) => block?.size === "small" || block?.size === "medium";
+    cards.get("news")?.classList.toggle("spans-rows", layout.blocks.some((block, index) =>
+      block.type === "news" && [layout.blocks[index - 1], block, layout.blocks[index + 1]].every(isHalf)));
     for (const [type, card] of cards) {
       if (!layout.blocks.some((block) => block.type === type)) card.classList.add("hidden");
     }
@@ -267,9 +271,11 @@
         item.className = "forecast-day";
         const label = document.createElement("span");
         const date = typeof day.day === "string" && /^(\d{4})-(\d{2})-(\d{2})/.exec(day.day);
+        const format = (options) => new Intl.DateTimeFormat(undefined, options)
+          .format(new Date(Number(date[1]), Number(date[2]) - 1, Number(date[3])));
+        // Half-width cards show the line break; full-width ones collapse it to a space.
         label.textContent = date
-          ? new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "short" })
-            .format(new Date(Number(date[1]), Number(date[2]) - 1, Number(date[3])))
+          ? `${format({ weekday: "short" })}\n${format({ day: "numeric", month: "short" }).replace(/ /g, "\u00a0")}`
           : day.weekday || day.day || "Day";
         const icon = document.createElement("span");
         const [symbol, description] = forecastSymbol(day.weatherdescription);
@@ -314,6 +320,45 @@
       status.textContent = "";
     } catch {
       status.textContent = "Headlines are unavailable right now.";
+    }
+  };
+
+  const loadWaste = async () => {
+    const list = document.querySelector("#waste-list");
+    if (!list || document.hidden) return;
+    const status = document.querySelector("#waste-status");
+    try {
+      const data = await request("/api/v1/controller/waste");
+      const now = new Date();
+      const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+      let soon = "";
+      list.replaceChildren(...(data.items || []).map((item) => {
+        const [year, month, day] = item.date.split("-").map(Number);
+        const days = (Date.UTC(year, month - 1, day) - today) / 86400000;
+        const relative = days === 0 ? "Today" : days === 1 ? "Tomorrow" : "";
+        const date = new Date(year, month - 1, day);
+        const row = document.createElement("li");
+        const icon = document.createElement("img");
+        icon.src = `${list.dataset.icons}${item.type}.svg`;
+        icon.alt = item.title;
+        icon.title = item.title;
+        const when = document.createElement("span");
+        when.textContent = relative || new Intl.DateTimeFormat(undefined, { weekday: "short" }).format(date);
+        const label = document.createElement("b");
+        label.textContent = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" }).format(date);
+        if (relative) {
+          row.className = "is-soon";
+          soon ||= `${relative}: ${data.items.filter((other) => other.date === item.date).map((other) => other.title).join(", ")}`;
+        }
+        row.append(icon, when, label);
+        return row;
+      }));
+      status.textContent = soon || (data.items?.length ? "No collection today or tomorrow" : "No collections planned");
+      status.classList.toggle("is-soon", Boolean(soon));
+    } catch (error) {
+      list.replaceChildren();
+      status.textContent = error.message;
+      status.classList.remove("is-soon");
     }
   };
 
@@ -462,4 +507,7 @@
   loadMusic();
   loadNews();
   setInterval(loadNews, 300000);
+  loadWaste();
+  // Keeps "Today"/"Tomorrow" current; the server only asks ROVA once an hour.
+  setInterval(loadWaste, 300000);
 })();

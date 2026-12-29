@@ -95,13 +95,22 @@ The separate `/controller` page is a touch-first home overview. It includes a
 shared, editable card layout stored in PostgreSQL, a read-only Buienradar
 weather card, and Volumio status, browsing, and explicit playback buttons. Its
 dark, responsive presentation adapts to tablet and smaller screens.
-The layout supports Weather, News, Calendar, Homey, Music, and Insights blocks.
+The layout supports Weather, News, Waste collection, Calendar, Homey, Music,
+and Insights blocks.
 Use **Edit layout** below the blocks to drag handles (or use arrow keys on a
 focused handle), switch a block between half and full width, add or remove
 blocks, then save. Two half-width blocks that follow each other sit side by
-side; screens narrower than 700 px show one column. A layout saved before this
-option keeps its stored sizes (small and medium are now half width) and does
-not gain the News block until you add it. It does not add movie suggestions.
+side. A half-width News block placed between two half-width blocks (for example
+Weather, News, Waste collection) takes the right column, with the other two
+stacked beside it. Screens narrower than 700 px show
+one column. A layout saved before these options keeps its stored sizes (small
+and medium are now half width) and does not gain the News or Waste collection
+block until you add it. It does not add movie suggestions.
+
+The Waste collection block shows the next three ROVA collections and marks
+today's and tomorrow's. Set `ROVA_POSTALCODE` (for example `1234AB`),
+`ROVA_HOUSE_NUMBER`, and optionally `ROVA_ADDITION` to enable it. The server
+sends that address only to ROVA and caches the calendar for one hour.
 
 The News block shows five front-page headlines from the public de Volkskrant
 RSS feed, fetched by the server and cached for five minutes. No Volkskrant

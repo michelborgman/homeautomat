@@ -1,6 +1,7 @@
 import json
 import threading
 import unittest
+from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
 import requests
@@ -12,6 +13,7 @@ from controller import (
     InvalidIntegrationInput,
     NewsClient,
     VolumioClient,
+    WasteClient,
     validate_layout,
 )
 
@@ -219,6 +221,34 @@ class ControllerClientTests(unittest.TestCase):
         ):
             with self.assertRaises(IntegrationUnavailable):
                 NewsClient(http=FakeHTTP(response)).headlines()
+
+    def test_waste_returns_next_three_collections_from_today(self):
+        def entry(day, code):
+            return {"date": f"{day}T00:00:00Z", "wasteType": {"code": code, "title": code.title()}}
+
+        http = FakeHTTP(FakeFeed(json.dumps([
+            entry("2027-01-15", "PAP"), entry("2026-12-28", "PMD"), entry("2027-01-07", "GFT"),
+            entry("2026-12-29", "REST"), entry("2027-01-19", "PMD"),
+        ]).encode()))
+        today = [date(2026, 12, 29)]
+        client = WasteClient("1234 ab", "6", http=http, today=lambda: today[0])
+        items = client.upcoming()["items"]
+        self.assertEqual(
+            [(item["date"], item["type"]) for item in items],
+            [("2026-12-29", "other"), ("2027-01-07", "gft"), ("2027-01-15", "paper")],
+        )
+        # A cached calendar still drops collections once their day has passed.
+        today[0] = date(2026, 12, 30)
+        self.assertEqual(client.upcoming()["items"][0]["date"], "2027-01-07")
+        self.assertEqual(len(http.calls), 1)
+        self.assertEqual(http.calls[0][1]["params"]["postalcode"], "1234AB")
+
+    def test_waste_rejects_invalid_address_and_provider_data(self):
+        with self.assertRaises(InvalidIntegrationInput):
+            WasteClient("1234AB", "6&take=99")
+        for body in (b"not json", b'{"error": "x"}', b'[{"date": "soon"}]'):
+            with self.assertRaises(IntegrationUnavailable):
+                WasteClient("1234AB", "6", http=FakeHTTP(FakeFeed(body))).upcoming()
 
     def test_weather_failure_is_reported_without_provider_details(self):
         http = FakeHTTP(FakeResponse({}, status=503))

@@ -154,6 +154,20 @@ test("layout supports pointer drop, cancel, keyboard reorder and persists the dr
   assert.equal(JSON.parse(save.options.body).blocks[1].size, "medium");
 });
 
+test("news spans two rows only when half blocks sit before and after it", async () => {
+  const blocks = ["weather", "news", "waste"].map((type) => ({ id: type, type, size: "medium" }));
+  const ui = harness({ blocks });
+  const cards = blocks.map(({ type }) => Object.assign(ui.document.createElement(), { dataset: { widget: type } }));
+  ui.get("#layout").querySelectorAll = () => cards;
+  await flush();
+  const spans = () => cards[1].classList.contains("spans-rows");
+  assert.ok(spans());
+  const open = ui.get("#edit-toggle");
+  open.listeners.click({ currentTarget: open });
+  ui.get("#layout-editor").children[2].children[2].listeners.click();
+  assert.equal(spans(), false);
+});
+
 test("a block can switch between half and full width", async () => {
   const ui = harness({ blocks: [{ id: "weather", type: "weather", size: "medium" }] });
   await flush();
