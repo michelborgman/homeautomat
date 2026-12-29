@@ -189,19 +189,19 @@ class ControllerClientTests(unittest.TestCase):
             server.server_close()
         self.assertEqual(received, [("/api/v1/addPlay", item)])
 
-    def test_news_returns_five_trusted_headlines_and_caches_them(self):
+    def test_news_returns_ten_trusted_headlines_and_caches_them(self):
         item = (
             "<item><title><![CDATA[Story {0}]]></title>"
             "<link>https://www.volkskrant.nl/a~{0}</link>"
             "<pubDate>Wed, 07 Jan 2026 10:0{0}:00 GMT</pubDate></item>"
         )
         foreign = "<item><title>Bad</title><link>javascript:alert(1)</link></item>"
-        feed = f"<rss><channel>{foreign}{''.join(item.format(n) for n in range(7))}</channel></rss>"
+        feed = f"<rss><channel>{foreign}{''.join(item.format(n % 10) for n in range(12))}</channel></rss>"
         http = FakeHTTP(FakeFeed(feed.encode()))
         now = [0]
         client = NewsClient(http=http, clock=lambda: now[0])
         items = client.headlines()["items"]
-        self.assertEqual([entry["title"] for entry in items], [f"Story {n}" for n in range(5)])
+        self.assertEqual([entry["title"] for entry in items], [f"Story {n}" for n in range(10)])
         self.assertEqual(items[0]["published"], "2026-01-07T10:00:00+00:00")
         client.headlines()
         self.assertEqual(len(http.calls), 1)
