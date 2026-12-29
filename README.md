@@ -180,7 +180,14 @@ service can write to the directory if systemd filesystem restrictions apply.
 Configure Google's consent screen and test users as required by your Google
 project, then use **Connect Google Calendar (read-only)** and choose the
 calendars to share on the dashboard. Selected events are visible to signed-in
-dashboard users and cover the next seven days, up to 50 events. Disconnecting
+dashboard users in a Monday-first month grid with ISO week numbers. Navigate
+with previous, next and Today; times use the browser's local time zone.
+The displayed grid includes adjacent-month days. At most 50 events are shown
+across the selected calendars; a warning appears if more may be missing.
+The events API without query parameters still returns the next seven days.
+For a custom window, supply exactly one RFC 3339 `start` and `end` timestamp
+with offsets (end exclusive, maximum 43 days); the response includes
+`truncated` to flag potentially omitted events. Disconnecting
 removes the local credentials; revoke the grant in your Google account if
 desired. No occupancy is inferred from calendar events. Do not log callback
 query strings in a reverse proxy or other access logs.

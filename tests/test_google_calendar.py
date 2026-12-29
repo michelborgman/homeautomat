@@ -480,11 +480,49 @@ class GoogleCalendarTests(unittest.TestCase):
         response = self.client.get(API_PATH + "/events")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(response.json["events"]), 50)
+        self.assertTrue(response.json["truncated"])
         for invalid_start in ({"dateTime": "2026-12-24T09:00:00"}, {"date": "not-a-date"}, None):
             self.google.event_items = [
                 {**self.google.event_items[0], "start": invalid_start},
             ]
             self.assertEqual(self.client.get(API_PATH + "/events").status_code, 502)
+
+    def test_event_window_validation_and_provider_bounds(self):
+        self.connect()
+        self.selected()
+        response = self.client.get(API_PATH + "/events", query_string={
+            "start": "2026-03-30T00:00:00+02:00", "end": "2026-05-04T00:00:00+02:00",
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json["truncated"])
+        params = self.google.calls[-1][2]["params"]
+        self.assertEqual(params["timeMin"], "2026-03-30T00:00:00+02:00")
+        self.assertEqual(params["timeMax"], "2026-05-04T00:00:00+02:00")
+        response = self.client.get(API_PATH + "/events")
+        self.assertEqual(response.json["window_days"], 7)
+        for query in (
+            "start=2026-01-01T00:00:00Z",
+            "start=2026-01-01T00:00:00Z&end=2026-01-01T00:00:00Z",
+            "start=2026-01-01T00:00:00Z&end=2026-03-01T00:00:00Z",
+            "start=2026-01-01&end=2026-01-02",
+            "start=2026-01-01T00:00:00&end=2026-01-02T00:00:00Z",
+            "start=2026-02-30T00:00:00Z&end=2026-03-01T00:00:00Z",
+            "start=2026-01-01T00:00:00Z&start=2026-01-02T00:00:00Z&end=2026-01-03T00:00:00Z",
+            "start=2026-01-01T00:00:00Z&end=2026-01-02T00:00:00Z&extra=1",
+        ):
+            with self.subTest(query=query):
+                self.assertEqual(self.client.get(API_PATH + "/events?" + query).status_code, 400)
+
+    def test_event_cap_signals_provider_next_page(self):
+        self.connect()
+        self.selected()
+        self.google.responses = [self.google.response(200, {
+            "items": [{**self.google.event_items[0], "id": str(i)} for i in range(50)],
+            "nextPageToken": "more",
+        })]
+        response = self.client.get(API_PATH + "/events")
+        self.assertEqual(len(response.json["events"]), 50)
+        self.assertTrue(response.json["truncated"])
 
     def test_empty_event_summary_is_busy_without_discarding_other_events(self):
         self.connect()
@@ -553,6 +591,10 @@ class GoogleCalendarTests(unittest.TestCase):
         script = r"""
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const RealDate = Date;
+global.Date = class extends RealDate {
+  constructor(...args) { super(...(args.length ? args : ["2026-12-29T12:00:00"])); }
+};
 class Element {
   constructor(tag) { this.tag = tag; this.children = []; this.listeners = {}; }
   append(...nodes) { this.children.push(...nodes); }
@@ -581,7 +623,7 @@ global.fetch = async (url, options) => {
   if (url.endsWith("/calendars")) data = { calendars: [
     { id: "family", name: "<script>calendar</script>", selected: true },
   ] };
-  if (url.endsWith("/events")) data = { events: [
+  if (url.includes("/events?")) data = { events: [
     { summary: "<img src=x onerror=alert(1)>", location: "<b>location</b>",
       start: "2026-12-24", end: "2026-12-25", all_day: true },
   ] };
@@ -612,7 +654,7 @@ const button = (label) => nodes().find((node) => node.tag === "button" && node.t
   assert.ok(disclosure.children.includes(button("Save shared calendars")));
   assert.ok(disclosure.children.includes(button("Disconnect from dashboard")));
   assert.ok(!disclosure.children.includes(button("Refresh events")));
-  assert.ok(card.children.indexOf(card.children.find((node) => node.tag === "ul")) <
+  assert.ok(card.children.indexOf(card.children.find((node) => node.className === "calendar-scroll")) <
     card.children.indexOf(card.children.find((node) => node.children.includes(disclosure))));
   await button("Save shared calendars").listeners.click();
   const save = calls.find((call) => call.options.method === "PUT");
@@ -639,6 +681,113 @@ const button = (label) => nodes().find((node) => node.tag === "button" && node.t
         result = subprocess.run(["node", "-e", script], capture_output=True, text=True,
                                 cwd=Path(__file__).resolve().parent.parent, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "Node is required for isolated UI execution")
+    def test_ui_month_grid_local_boundaries_navigation_and_stale_responses(self):
+        script = r"""
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const RealDate = Date;
+let now = "2026-12-29T12:00:00";
+global.Date = class extends RealDate {
+  constructor(...args) { super(...(args.length ? args : [now])); }
+};
+class Element {
+  constructor(tag) { this.tag = tag; this.children = []; this.listeners = {}; }
+  append(...nodes) { this.children.push(...nodes); }
+  replaceChildren(...nodes) { this.children = nodes; }
+  setAttribute(key, value) { this[key] = value; }
+  addEventListener(key, handler) { this.listeners[key] = handler; }
+  querySelector() { return null; }
+  set innerHTML(value) { throw new Error("Unsafe HTML rendering"); }
+}
+const card = new Element("article");
+global.document = { body: { dataset: {} }, querySelector: () => card,
+  createElement: (tag) => new Element(tag) };
+global.window = { location: { assign() {} } };
+const requests = [];
+const result = (data) => ({ ok: true, json: async () => data });
+global.fetch = async (url) => {
+  if (url.endsWith("/status")) return result({ connected: true, selected_calendars: ["family"] });
+  if (url.endsWith("/calendars")) return result({ calendars: [] });
+  if (url.includes("/events?")) return new Promise((resolve) => requests.push({ url, resolve }));
+  throw new Error(url);
+};
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+const nodes = () => {
+  const all = [];
+  const visit = (n) => { all.push(n); for (const child of n.children || []) visit(child); };
+  visit(card); return all;
+};
+const button = (label) => nodes().find((n) => n.tag === "button" && n.textContent === label);
+const day = (label) => nodes().find((n) => n.className && n.className.startsWith("calendar-day") &&
+  n.children[0].textContent === label);
+const text = (node) => [node.textContent, ...(node.children || []).flatMap(text)].filter(Boolean);
+const respond = (index, events = [], truncated = false) =>
+  requests[index].resolve(result({ events, truncated, limit: 50 }));
+(async () => {
+  eval(fs.readFileSync("static/calendar.js", "utf8"));
+  await tick();
+  const query = new URL(requests[0].url, "http://localhost").searchParams;
+  assert.equal(query.get("start"), new RealDate(2026, 10, 30).toISOString());
+  assert.equal(query.get("end"), new RealDate(2027, 0, 4).toISOString());
+  assert.ok(day("Tuesday 29 Dec"));
+  assert.ok(day("Friday 01 Jan").className.includes("outside"));
+  assert.ok(nodes().some((n) => n.textContent === "Week 53"));
+  const next = button("Next month").listeners.click();
+  await tick();
+  respond(1, [{ summary: "January", start: "2027-01-02", end: "2027-01-03", all_day: true }], true);
+  await next;
+  respond(0, [{ summary: "Stale", start: "2026-12-29", end: "2026-12-30", all_day: true }]);
+  await tick();
+  assert.ok(nodes().some((n) => n.textContent === "January"));
+  assert.ok(!nodes().some((n) => n.textContent === "Stale"));
+  assert.ok(nodes().some((n) => n.textContent && n.textContent.includes("more events may be missing")));
+  const today = button("Today").listeners.click();
+  await tick();
+  respond(2, [
+    { summary: "Holiday", start: "2026-12-29", end: "2026-12-31", all_day: true },
+    { summary: "Overnight", start: new RealDate(2026, 11, 30, 23).toISOString(),
+      end: new RealDate(2026, 11, 31, 0).toISOString(), all_day: false },
+  ]);
+  await today;
+  assert.ok(text(day("Tuesday 29 Dec")).includes("Holiday"));
+  assert.ok(text(day("Wednesday 30 Dec")).includes("Holiday"));
+  assert.ok(!text(day("Thursday 31 Dec")).includes("Holiday"));
+  assert.ok(text(day("Wednesday 30 Dec")).includes("Overnight"));
+  assert.ok(!text(day("Thursday 31 Dec")).includes("Overnight"));
+  assert.equal(day("Monday 28 Dec").children[1].children.length, 0);
+  now = "2024-02-15T12:00:00";
+  const leap = button("Today").listeners.click();
+  await tick();
+  respond(3);
+  await leap;
+  assert.ok(day("Thursday 29 Feb"));
+  assert.ok(nodes().some((n) => n.textContent === "Week 9"));
+  const leapQuery = new URL(requests[3].url, "http://localhost").searchParams;
+  assert.equal(leapQuery.get("start"), new RealDate(2024, 0, 29).toISOString());
+  assert.equal(leapQuery.get("end"), new RealDate(2024, 2, 4).toISOString());
+  now = "2024-03-15T12:00:00";
+  const dst = button("Today").listeners.click();
+  await tick();
+  respond(4, [{ summary: "Spans days", start: new RealDate(2024, 2, 30, 23).toISOString(),
+    end: new RealDate(2024, 3, 1, 1).toISOString(), all_day: false }]);
+  await dst;
+  const dstQuery = new URL(requests[4].url, "http://localhost").searchParams;
+  assert.equal(dstQuery.get("start"), new RealDate(2024, 1, 26).toISOString());
+  assert.equal(dstQuery.get("end"), new RealDate(2024, 3, 1).toISOString());
+  assert.ok(text(day("Saturday 30 Mar")).includes("Spans days"));
+  assert.ok(text(day("Sunday 31 Mar")).includes("Spans days"));
+})().catch((error) => { console.error(error); process.exitCode = 1; });
+"""
+        for zone in ("Europe/Amsterdam", "America/Los_Angeles", "Pacific/Kiritimati"):
+            with self.subTest(zone=zone):
+                result = subprocess.run(
+                    ["node", "-e", script], capture_output=True, text=True,
+                    cwd=Path(__file__).resolve().parent.parent, timeout=10,
+                    env={**os.environ, "TZ": zone},
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":

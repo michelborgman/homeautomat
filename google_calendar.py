@@ -51,6 +51,7 @@ CALENDAR_URL = "https://www.googleapis.com/calendar/v3"
 STATE_TTL = 600
 MAX_CALENDARS = 20
 MAX_EVENTS = 50
+MAX_WINDOW = timedelta(days=43)
 
 
 class CalendarError(Exception):
@@ -310,12 +311,15 @@ class GoogleCalendarClient:
             params["pageToken"] = next_page
         raise CalendarError("Google returned too many calendar pages.", 502)
 
-    def events(self, data, store):
+    def events(self, data, store, start=None, end=None):
         now = datetime.now(timezone.utc)
+        window_start = start or now
+        window_end = end or (now + timedelta(days=7))
         result = []
+        truncated = False
         for calendar_id in data["selected"]:
             params = {
-                "timeMin": now.isoformat(), "timeMax": (now + timedelta(days=7)).isoformat(),
+                "timeMin": window_start.isoformat(), "timeMax": window_end.isoformat(),
                 "singleEvents": "true", "orderBy": "startTime", "showDeleted": "false",
                 "maxResults": MAX_EVENTS,
                 "fields": "items(id,summary,location,status,start,end),nextPageToken,timeZone",
@@ -337,6 +341,7 @@ class GoogleCalendarClient:
                         raise CalendarError("Google returned an invalid calendar time zone.", 502) from None
                 next_page = value.get("nextPageToken")
                 if len(items) >= MAX_EVENTS or not next_page:
+                    truncated = truncated or bool(next_page) or len(items) > MAX_EVENTS
                     break
                 if not _text(next_page) or next_page in seen:
                     raise CalendarError("Google returned invalid event pagination.", 502)
@@ -382,7 +387,7 @@ class GoogleCalendarClient:
         result.sort(key=lambda item: (item["_sort"], item["calendar_id"], item["id"]))
         for item in result:
             del item["_sort"]
-        return result[:MAX_EVENTS]
+        return result[:MAX_EVENTS], truncated or len(result) > MAX_EVENTS
 
 
 def _configuration(app):
@@ -570,10 +575,34 @@ def register_google_calendar(app, get_auth_record, csrf_valid):
     @guarded()
     def events(_auth_id):
         configured()
+        start = end = None
+        if request.args:
+            if (set(request.args) != {"start", "end"}
+                    or any(len(request.args.getlist(key)) != 1 for key in ("start", "end"))):
+                raise CalendarError("Provide one start and end timestamp.", 400)
+            values = [request.args[key] for key in ("start", "end")]
+            try:
+                if not all(re.fullmatch(
+                    r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})",
+                    value, flags=re.ASCII,
+                ) for value in values):
+                    raise ValueError
+                start, end = [datetime.fromisoformat(value.replace("Z", "+00:00"))
+                              for value in values]
+                duration = end.astimezone(timezone.utc) - start.astimezone(timezone.utc)
+                if not timedelta(0) < duration <= MAX_WINDOW:
+                    raise ValueError
+            except (ValueError, OverflowError):
+                raise CalendarError("Invalid calendar event window (maximum 43 days).", 400) from None
         with store.transaction() as data:
             client._access(data, store)
-            result = client.events(data, store)
-        return jsonify(events=result, window_days=7, limit=MAX_EVENTS)
+            result, truncated = client.events(data, store, start, end)
+        response = {"events": result, "limit": MAX_EVENTS, "truncated": truncated}
+        if start is None:
+            response["window_days"] = 7
+        else:
+            response.update(start=start.isoformat(), end=end.isoformat())
+        return jsonify(response)
 
     @blueprint.delete(API_PATH + "/connection")
     @guarded(mutation=True)

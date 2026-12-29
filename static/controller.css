@@ -92,10 +92,18 @@ h1 { margin: 8px 0 5px; font-size: clamp(29px, 3vw, 40px); font-weight: 600; lin
 .forecast-day { flex: 1; color: #bdd0dc; font-size: 11px; }
 .forecast-day b { display: block; margin-top: 4px; color: #f1fbff; font-size: 12px; }
 .calendar-card .muted, .insight-card .muted { margin: 6px 0 14px; line-height: 1.5; }
-.calendar-card ul { display: grid; gap: 12px; margin: 16px 0; padding: 0; list-style: none; }
-.calendar-card li { padding-left: 12px; border-left: 3px solid #77d9f2; font-size: 13px; }
-.calendar-card li:nth-child(even) { border-color: #b6a4ef; }
-.calendar-card li span, .calendar-card li p { display: block; margin: 3px 0 0; color: var(--muted); font-size: 12px; }
+.calendar-controls { display: flex; flex-wrap: wrap; gap: 6px; }
+.calendar-scroll { max-width: 100%; overflow-x: auto; margin: 14px 0; }
+.calendar-grid { min-width: 1000px; display: grid; gap: 6px; }
+.calendar-week { display: grid; grid-template-columns: 58px repeat(7, minmax(0, 1fr)); gap: 6px; }
+.calendar-week-number { padding: 10px 4px; color: #a7e8f4; font-size: 12px; font-weight: 650; }
+.calendar-day { min-height: 100px; padding: 9px; border: 1px solid var(--line); border-radius: 10px; background: rgba(15, 35, 48, .55); overflow-wrap: anywhere; }
+.calendar-day-outside { background: rgba(15, 35, 48, .22); color: var(--muted); }
+.calendar-day h3 { margin: 0 0 8px; font-size: 12px; line-height: 1.35; }
+.calendar-day ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.calendar-day li { padding-left: 7px; border-left: 2px solid #77d9f2; font-size: 12px; }
+.calendar-day li:nth-child(even) { border-color: #b6a4ef; }
+.calendar-day li span, .calendar-day li p { display: block; margin: 0 0 3px; color: var(--muted); font-size: 11px; }
 .setup-tag { display: inline-flex; padding: 6px 9px; border-radius: 9px; color: #c2e9f1; background: #234452; font-size: 10px; font-weight: 700; }
 .subtle-link, footer a { color: #9ce5f4; text-decoration: none; font-weight: 650; }
 .subtle-link { font-size: 13px; }
