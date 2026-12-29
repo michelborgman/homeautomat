@@ -6,13 +6,19 @@ const vm = require("node:vm");
 const source = fs.readFileSync("static/controller.js", "utf8");
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
-function harness({ oldTemplate = false } = {}) {
+function harness({ oldTemplate = false, blocks = [], forecast = [] } = {}) {
   class Element {
     constructor() {
       this.dataset = {};
       this.listeners = {};
       this.children = [];
-      this.classList = { add() {}, remove() {}, toggle() {} };
+      const classes = new Set();
+      this.classList = {
+        add: (...names) => names.forEach((name) => classes.add(name)),
+        remove: (...names) => names.forEach((name) => classes.delete(name)),
+        toggle: (name, force) => force ? classes.add(name) : classes.delete(name),
+        contains: (name) => classes.has(name),
+      };
       this.style = {};
       this.textContent = "";
       this.disabled = false;
@@ -22,6 +28,11 @@ function harness({ oldTemplate = false } = {}) {
     replaceChildren(...children) { this.children = children; }
     append(...children) { this.children.push(...children); }
     querySelectorAll() { return []; }
+    focus() { this.focused = true; }
+    setPointerCapture(id) { this.pointer = id; }
+    hasPointerCapture(id) { return this.pointer === id; }
+    releasePointerCapture() { this.pointer = null; }
+    getBoundingClientRect() { return this.rect || { top: 0, height: 40 }; }
   }
   const elements = new Map();
   const get = (selector) => {
@@ -57,12 +68,14 @@ function harness({ oldTemplate = false } = {}) {
       path.includes("/browse") ? { navigation: { lists: [{ items: [
         { title: "Song", uri: "spotify:track:sample", service: "spop", type: "song" },
       ] }] } } :
-      path.endsWith("/layout") ? { version: 1, blocks: [] } :
-      path.endsWith("/weather") ? { station: {}, forecast: [] } : {};
+      path.endsWith("/layout") ? (options.method === "PUT" ? JSON.parse(options.body) :
+        { version: 1, blocks: structuredClone(blocks) }) :
+      path.endsWith("/weather") ? { station: {}, forecast } : {};
     return { ok: true, json: async () => data };
   };
   vm.runInNewContext(source, {
     document, fetch, Intl, Date,
+    window: { innerHeight: 600, scrollBy() {}, requestAnimationFrame: () => 1, cancelAnimationFrame() {} },
     setInterval: (callback, delay) => intervals.push({ callback, delay }),
     setTimeout: (callback, delay) => timeouts.push({ callback, delay }),
   });
@@ -73,6 +86,60 @@ function harness({ oldTemplate = false } = {}) {
     setCommandError: (value) => { commandError = value; },
   };
 }
+
+test("forecast uses provider descriptions for distinct accessible pictograms and unknown conditions", async () => {
+  const ui = harness({ forecast: [
+    { day: "2026-12-29T00:00:00", weatherdescription: "Zonnig", mintemperature: "1", maxtemperature: "5" },
+    { weatherdescription: "Zwaar bewolkt en regen" },
+    { weatherdescription: "Bewolkt met sneeuw" },
+    { weatherdescription: "Zwaar bewolkt" },
+    { weatherdescription: "Geen regen" },
+  ] });
+  await flush();
+  const icons = ui.get("#forecast").children.map((day) => day.children[1]);
+  assert.deepEqual(icons.map((icon) => icon.textContent), ["☀", "🌧", "🌨", "☁", "?"]);
+  assert.equal(icons[1]["aria-label"], "Zwaar bewolkt en regen");
+  assert.equal(icons[4]["aria-label"], "Conditions unknown: Geen regen");
+  const missing = harness({ forecast: [{}] });
+  await flush();
+  assert.equal(missing.get("#forecast").children[0].children[1]["aria-label"], "Conditions unknown");
+});
+
+test("layout supports pointer drop, cancel, keyboard reorder and persists the draft", async () => {
+  const blocks = ["weather", "calendar", "homey"].map((type) => ({ id: `${type}-id`, type, size: "medium" }));
+  const ui = harness({ blocks });
+  await flush();
+  const editor = ui.get("#layout-editor");
+  const open = ui.get("#edit-toggle");
+  open.listeners.click({ currentTarget: open });
+  const rows = () => editor.children;
+  const arrangeRects = () => rows().forEach((row, i) => { row.rect = { top: i * 100, height: 80 }; });
+  const pointer = (id, y) => ({ pointerId: id, pointerType: "touch", clientY: y, preventDefault() {} });
+  arrangeRects();
+  let handle = rows()[0].children[0];
+  handle.listeners.pointerdown(pointer(1, 10));
+  handle.listeners.pointermove(pointer(1, 290));
+  assert.ok(rows()[2].classList.contains("drop-after"));
+  handle.listeners.pointercancel(pointer(1, 290));
+  assert.deepEqual(rows().map((row) => row.children[1].textContent), ["Weather", "Calendar", "Homey"]);
+  arrangeRects();
+  handle = rows()[0].children[0];
+  handle.listeners.pointerdown(pointer(2, 10));
+  handle.listeners.pointermove(pointer(2, 290));
+  handle.listeners.pointerup(pointer(2, 290));
+  assert.deepEqual(rows().map((row) => row.children[1].textContent), ["Calendar", "Homey", "Weather"]);
+  handle = rows()[2].children[0];
+  handle.listeners.keydown({ key: "ArrowUp", preventDefault() {} });
+  assert.deepEqual(rows().map((row) => row.children[1].textContent), ["Calendar", "Weather", "Homey"]);
+  assert.ok(rows()[1].children[0].focused);
+  open.listeners.click({ currentTarget: open });
+  open.listeners.click({ currentTarget: open });
+  assert.deepEqual(rows().map((row) => row.children[1].textContent), ["Calendar", "Weather", "Homey"]);
+  await ui.get("#save-layout").listeners.click();
+  const save = ui.calls.find((call) => call.path.endsWith("/layout") && call.options.method === "PUT");
+  assert.deepEqual(JSON.parse(save.options.body).blocks.map((block) => block.id), ["calendar-id", "weather-id", "homey-id"]);
+  assert.equal(JSON.parse(save.options.body).blocks[1].size, "medium");
+});
 
 test("music tracks external changes and refreshes after commands without resetting browse", async () => {
   const ui = harness();
@@ -93,9 +160,10 @@ test("music tracks external changes and refreshes after commands without resetti
   assert.equal(ui.get("#track-title").textContent, "Next track");
   assert.equal(ui.toggle["aria-label"], "Pause playback");
   assert.equal(ui.calls.filter(({ path }) => path.includes("/browse")).length, browseCount);
-  assert.equal(ui.timeouts[0].delay, 1500);
+  const delayedRefresh = ui.timeouts.find(({ delay }) => delay === 1500);
+  assert.ok(delayedRefresh);
   ui.setState({ title: "Delayed update", status: "play" });
-  ui.timeouts[0].callback();
+  delayedRefresh.callback();
   await flush();
   assert.equal(ui.get("#track-title").textContent, "Delayed update");
 

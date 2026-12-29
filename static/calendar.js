@@ -15,13 +15,16 @@
   events.className = "calendar-scroll";
   events.setAttribute("role", "region");
   events.setAttribute("tabindex", "0");
-  events.setAttribute("aria-label", "Google Calendar month");
+  events.setAttribute("aria-label", "Google Calendar three week view");
   const header = card.querySelector(".card-head");
   card.replaceChildren(...(header ? [header] : []), heading, message, controls, events, settings);
   const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
   const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-  let month = new Date();
-  month = new Date(month.getFullYear(), month.getMonth(), 1);
+  let startWeek;
+  let followToday = true;
+  let hasSelection = false;
+  let calendarReady = false;
+  let observedDay;
   let generation = 0;
 
   const request = async (path, options = {}) => {
@@ -73,18 +76,16 @@
   });
   const dateKey = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
   const addDays = (date, count) => new Date(date.getFullYear(), date.getMonth(), date.getDate() + count);
+  const monday = (date) => addDays(date, -((date.getDay() + 6) % 7));
+  startWeek = monday(new Date());
+  observedDay = dateKey(new Date());
   const isoWeek = (date) => {
     const thursday = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
     thursday.setUTCDate(thursday.getUTCDate() + 4 - (thursday.getUTCDay() || 7));
     const yearStart = new Date(Date.UTC(thursday.getUTCFullYear(), 0, 1));
     return Math.ceil(((thursday - yearStart) / 86400000 + 1) / 7);
   };
-  const gridWindow = () => {
-    const first = new Date(month.getFullYear(), month.getMonth(), 1);
-    const start = addDays(first, -((first.getDay() + 6) % 7));
-    const last = new Date(month.getFullYear(), month.getMonth() + 1, 0);
-    return [start, addDays(last, 7 - ((last.getDay() + 6) % 7))];
-  };
+  const gridWindow = () => [startWeek, addDays(startWeek, 21)];
   const renderGrid = (start, end, items) => {
     events.replaceChildren();
     const grid = document.createElement("div");
@@ -100,10 +101,18 @@
         const day = addDays(week, offset);
         const next = addDays(day, 1);
         const dayCard = document.createElement("section");
-        dayCard.className = "calendar-day" + (day.getMonth() !== month.getMonth() ? " calendar-day-outside" : "");
+        const isToday = dateKey(day) === dateKey(new Date());
+        dayCard.className = "calendar-day" + (isToday ? " calendar-day-today" : "");
+        if (isToday) dayCard.setAttribute("aria-current", "date");
         const label = document.createElement("h3");
         label.textContent = `${weekdays[day.getDay()]} ${String(day.getDate()).padStart(2, "0")} ${months[day.getMonth()]}`;
         dayCard.append(label);
+        if (isToday) {
+          const today = document.createElement("span");
+          today.className = "calendar-today-label";
+          today.textContent = "Today";
+          dayCard.append(today);
+        }
         const list = document.createElement("ul");
         for (const event of items) {
           const overlaps = event.all_day
@@ -135,8 +144,13 @@
   const displayEvents = async () => {
     const current = ++generation;
     const [start, end] = gridWindow();
-    heading.textContent = `${months[month.getMonth()]} ${month.getFullYear()}`;
+    const last = addDays(end, -1);
+    heading.textContent = `${start.getDate()} ${months[start.getMonth()]} ${start.getFullYear()} – ${last.getDate()} ${months[last.getMonth()]} ${last.getFullYear()}`;
     renderGrid(start, end, []);
+    if (!hasSelection) {
+      message.textContent = "Select calendars to show upcoming events. Selection is shared across dashboard browsers.";
+      return;
+    }
     message.textContent = "Loading calendar…";
     try {
       const query = new URLSearchParams({ start: start.toISOString(), end: end.toISOString() });
@@ -153,6 +167,8 @@
   };
   const load = async () => {
     generation++;
+    hasSelection = false;
+    calendarReady = false;
     controls.replaceChildren();
     events.replaceChildren();
     settings.replaceChildren();
@@ -169,7 +185,9 @@
       controls.append(connectButton());
       return;
     }
+    hasSelection = status.selected_calendars.length > 0;
     const data = await request("/calendars");
+    calendarReady = true;
     const disclosure = document.createElement("details");
     disclosure.open = status.selected_calendars.length === 0;
     const summary = document.createElement("summary");
@@ -196,26 +214,44 @@
       await request("/calendars", { method: "PUT",
         body: JSON.stringify({ calendar_ids: calendarIds }) });
       disclosure.open = calendarIds.length === 0;
+      hasSelection = calendarIds.length > 0;
       await displayEvents();
     }), button("Disconnect from dashboard", async () => {
       await request("/connection", { method: "DELETE" });
       await load();
     }));
     const navigate = (delta) => async () => {
-      const next = new Date(month.getFullYear(), month.getMonth() + delta, 1);
+      const next = addDays(startWeek, delta * 7);
       if (next.getFullYear() < 1900 || next.getFullYear() > 2100) return;
-      month = next;
+      startWeek = next;
+      followToday = false;
       await displayEvents();
     };
-    controls.append(button("Previous month", navigate(-1)), button("Today", async () => {
-      const today = new Date();
-      month = new Date(today.getFullYear(), today.getMonth(), 1);
+    controls.append(button("Previous week", navigate(-1)), button("Today", async () => {
+      startWeek = monday(new Date());
+      followToday = true;
       await displayEvents();
-    }), button("Next month", navigate(1)), button("Refresh events", displayEvents));
+    }), button("Next week", navigate(1)), button("Refresh events", displayEvents));
     settings.append(disclosure);
-    if (status.selected_calendars.length) await displayEvents();
-    else message.textContent = "Select calendars to show upcoming events. Selection is shared across dashboard browsers.";
+    await displayEvents();
   };
+  const checkDate = () => {
+    const today = new Date();
+    if (dateKey(today) !== observedDay) {
+      observedDay = dateKey(today);
+      if (followToday) startWeek = monday(today);
+      if (calendarReady) displayEvents().catch((error) => { message.textContent = error.message; });
+    }
+  };
+  const scheduleDateCheck = () => {
+    const now = new Date();
+    setTimeout(() => {
+      checkDate();
+      scheduleDateCheck();
+    }, addDays(now, 1) - now + 100);
+  };
+  document.addEventListener("visibilitychange", checkDate);
+  scheduleDateCheck();
   load().catch((error) => {
     message.textContent = error.message;
     if (error.reconnect) {

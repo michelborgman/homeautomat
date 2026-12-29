@@ -10,6 +10,8 @@
   };
   let layout = null;
   let editing = false;
+  let saving = false;
+  let drag = null;
   let musicRequestId = 0;
   let musicReadInFlight = false;
   let musicActionPending = false;
@@ -62,48 +64,103 @@
       row.className = "editor-item";
       const title = document.createElement("strong");
       title.textContent = nameByType[block.type];
-      const up = document.createElement("button");
-      up.type = "button";
-      up.textContent = "Move up";
-      up.setAttribute("aria-label", `Move ${nameByType[block.type]} up`);
-      up.disabled = index === 0;
-      up.addEventListener("click", () => moveBlock(index, -1));
-      const down = document.createElement("button");
-      down.type = "button";
-      down.className = "move-down";
-      down.textContent = "Move down";
-      down.setAttribute("aria-label", `Move ${nameByType[block.type]} down`);
-      down.disabled = index === layout.blocks.length - 1;
-      down.addEventListener("click", () => moveBlock(index, 1));
-      const size = document.createElement("select");
-      size.setAttribute("aria-label", `${nameByType[block.type]} card size`);
-      for (const option of ["small", "medium", "large", "wide"]) {
-        const element = document.createElement("option");
-        element.value = option;
-        element.textContent = `${option[0].toUpperCase()}${option.slice(1)} size`;
-        element.selected = block.size === option;
-        size.append(element);
-      }
-      size.addEventListener("change", () => { block.size = size.value; applyLayout(layout); });
+      const handle = document.createElement("button");
+      handle.type = "button";
+      handle.className = "drag-handle";
+      handle.textContent = "⠿";
+      handle.setAttribute("aria-label", `Reorder ${nameByType[block.type]}`);
+      handle.setAttribute("aria-describedby", "layout-instructions");
+      handle.addEventListener("pointerdown", (event) => startDrag(event, index, handle));
+      handle.addEventListener("pointermove", updateDrag);
+      handle.addEventListener("pointerup", (event) => finishDrag(event, false));
+      handle.addEventListener("pointercancel", (event) => finishDrag(event, true));
+      handle.addEventListener("lostpointercapture", (event) => finishDrag(event, true));
+      handle.addEventListener("keydown", (event) => {
+        if (!editing || saving || drag || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
+        event.preventDefault();
+        const target = index + (event.key === "ArrowUp" ? -1 : 1);
+        if (target < 0 || target >= layout.blocks.length) return;
+        reorder(index, target);
+        editor.children[target].children[0].focus();
+      });
       const remove = document.createElement("button");
       remove.type = "button";
       remove.textContent = "Remove";
       remove.setAttribute("aria-label", `Remove ${nameByType[block.type]}`);
       remove.addEventListener("click", () => {
+        if (!editing || saving || drag) return;
         layout.blocks.splice(index, 1);
         applyLayout(layout);
       });
-      row.append(title, up, down, size, remove);
+      row.append(handle, title, remove);
       editor.append(row);
     });
     document.querySelector("#add-block-button").disabled = layout.blocks.length >= 12;
   };
 
-  const moveBlock = (index, delta) => {
-    const target = index + delta;
-    if (target < 0 || target >= layout.blocks.length) return;
-    [layout.blocks[index], layout.blocks[target]] = [layout.blocks[target], layout.blocks[index]];
+  const reorder = (index, target) => {
+    const [block] = layout.blocks.splice(index, 1);
+    layout.blocks.splice(target, 0, block);
     applyLayout(layout);
+    document.querySelector("#layout-status").textContent =
+      `${nameByType[block.type]} moved to position ${target + 1} of ${layout.blocks.length}. Save layout to share.`;
+  };
+
+  const markDrop = () => {
+    const rows = [...document.querySelector("#layout-editor").children];
+    rows.forEach((row) => {
+      row.classList.remove("drop-before", "drop-after");
+    });
+    const row = rows[Math.min(drag.slot, rows.length - 1)];
+    if (row) row.classList.add(drag.slot === rows.length ? "drop-after" : "drop-before");
+  };
+  const locateDrop = () => {
+    const rows = [...document.querySelector("#layout-editor").children];
+    const index = rows.findIndex((row) => {
+      const rect = row.getBoundingClientRect();
+      return drag.y < rect.top + rect.height / 2;
+    });
+    drag.slot = index < 0 ? rows.length : index;
+    markDrop();
+  };
+  const scrollDrag = () => {
+    if (!drag) return;
+    const speed = drag.y < 60 ? -14 : drag.y > window.innerHeight - 60 ? 14 : 0;
+    if (speed) {
+      window.scrollBy(0, speed);
+      locateDrop();
+    }
+    drag.frame = window.requestAnimationFrame(scrollDrag);
+  };
+  const startDrag = (event, index, handle) => {
+    if (!editing || saving || drag || (event.pointerType === "mouse" && event.button !== 0)) return;
+    event.preventDefault();
+    drag = { pointerId: event.pointerId, index, slot: index, y: event.clientY, handle };
+    handle.setPointerCapture(event.pointerId);
+    document.querySelector("#layout-editor").children[index].classList.add("dragging");
+    document.querySelector("#layout-status").textContent = `Dragging ${nameByType[layout.blocks[index].type]}.`;
+    locateDrop();
+    drag.frame = window.requestAnimationFrame(scrollDrag);
+  };
+  const updateDrag = (event) => {
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    drag.y = event.clientY;
+    locateDrop();
+  };
+  const finishDrag = (event, cancelled) => {
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const active = drag;
+    drag = null;
+    window.cancelAnimationFrame(active.frame);
+    if (active.handle.hasPointerCapture(event.pointerId)) active.handle.releasePointerCapture(event.pointerId);
+    const target = active.slot > active.index ? active.slot - 1 : active.slot;
+    if (!cancelled && target !== active.index) {
+      reorder(active.index, target);
+    } else {
+      applyLayout(layout);
+      document.querySelector("#layout-status").textContent = cancelled ? "Reordering cancelled." : "Position unchanged.";
+    }
+    document.querySelector("#layout-editor").children[cancelled ? active.index : target].children[0].focus();
   };
 
   const initializeLayout = async () => {
@@ -120,12 +177,16 @@
   };
 
   document.querySelector("#edit-toggle").addEventListener("click", (event) => {
+    if (saving || drag) return;
     editing = !editing;
     document.querySelector("#edit-panel").classList.toggle("hidden", !editing);
     event.currentTarget.setAttribute("aria-pressed", String(editing));
     event.currentTarget.textContent = editing ? "Done arranging" : "✦  Edit layout";
   });
   document.querySelector("#save-layout").addEventListener("click", async () => {
+    if (!editing || saving || drag || !layout) return;
+    saving = true;
+    document.querySelector("#save-layout").disabled = true;
     try {
       clearError();
       applyLayout(await request("/api/v1/controller/layout", {
@@ -139,18 +200,36 @@
       document.querySelector("#edit-toggle").textContent = "✦  Edit layout";
     } catch (error) {
       showError("Layout was not saved. " + error.message);
+    } finally {
+      saving = false;
+      document.querySelector("#save-layout").disabled = false;
     }
   });
   document.querySelector("#add-block-button").addEventListener("click", () => {
     const selector = document.querySelector("#add-block");
     const type = selector.value;
-    if (!type || layout.blocks.some((block) => block.type === type) || layout.blocks.length >= 12) return;
+    if (!editing || saving || drag || !layout || !type || layout.blocks.some((block) => block.type === type) || layout.blocks.length >= 12) return;
     const id = `${type}-${Date.now().toString(36)}`;
     layout.blocks.push({ id, type, size: type === "calendar" || type === "homey" ? "large" : "medium" });
     selector.value = "";
     applyLayout(layout);
   });
 
+  const forecastSymbol = (description) => {
+    if (typeof description !== "string" || !description.trim()) return ["?", "Conditions unknown"];
+    const text = description.toLocaleLowerCase("nl");
+    if (/\b(geen|zonder|niet)\b/.test(text)) return ["?", `Conditions unknown: ${description}`];
+    if (/\bonweer|onweers/.test(text)) return ["⛈", description];
+    if (/sneeuw|ijzel|hagel/.test(text)) return ["🌨", description];
+    if (/regen|buien|bui\b/.test(text)) return ["🌧", description];
+    if (/mist|nevel/.test(text)) return ["🌫", description];
+    if (/onbewolkt/.test(text)) return ["☀", description];
+    if (/bewolkt|wolken/.test(text)) {
+      return [/zon|opklaring/.test(text) ? "🌤" : "☁", description];
+    }
+    if (/zonnig|zonovergoten|helder/.test(text)) return ["☀", description];
+    return ["?", `Conditions unknown: ${description}`];
+  };
   const describeWeather = async () => {
     try {
       const data = await request("/api/v1/controller/weather");
@@ -168,12 +247,22 @@
         const item = document.createElement("div");
         item.className = "forecast-day";
         const label = document.createElement("span");
-        label.textContent = day.day || day.weekday || "Day";
+        const date = typeof day.day === "string" && /^(\d{4})-(\d{2})-(\d{2})/.exec(day.day);
+        label.textContent = date
+          ? new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "short" })
+            .format(new Date(Number(date[1]), Number(date[2]) - 1, Number(date[3])))
+          : day.weekday || day.day || "Day";
+        const icon = document.createElement("span");
+        const [symbol, description] = forecastSymbol(day.weatherdescription);
+        icon.className = "forecast-icon";
+        icon.textContent = symbol;
+        icon.setAttribute("role", "img");
+        icon.setAttribute("aria-label", description);
         const range = document.createElement("b");
         const low = day.mintemperature ?? day.minTemperature;
         const high = day.maxtemperature ?? day.maxTemperature;
         range.textContent = low != null && high != null ? `${Math.round(low)}° / ${Math.round(high)}°` : "—";
-        item.append(label, range);
+        item.append(label, icon, range);
         forecast.append(item);
       }
     } catch (error) {
@@ -313,9 +402,15 @@
     document.addEventListener("visibilitychange", refreshMusic);
   }
 
-  document.querySelector("#today-label").textContent = new Intl.DateTimeFormat(undefined, {
-    weekday: "long", month: "long", day: "numeric",
-  }).format(new Date());
+  const updateDate = () => {
+    const now = new Date();
+    document.querySelector("#today-label").textContent = new Intl.DateTimeFormat(undefined, {
+      weekday: "long", month: "long", day: "numeric",
+    }).format(now);
+    const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    setTimeout(updateDate, tomorrow - now + 100);
+  };
+  updateDate();
   initializeLayout();
   describeWeather();
   loadMusic();
