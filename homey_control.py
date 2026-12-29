@@ -182,6 +182,9 @@ def register_homey_control(app, get_auth_record, csrf_valid):
             raise ControlError("Invalid Homey account response.")
         return result
 
+    # Signing in to Homey takes three round trips, so reuse the session briefly.
+    homey_session = {}
+
     def connection(record):
         data = store.load()
         if not data:
@@ -190,6 +193,11 @@ def register_homey_control(app, get_auth_record, csrf_valid):
             raise ControlError("Control account does not match the signed-in Homey account.", 403)
         if not record.selected_homey_id:
             raise ControlError("Select a Homey in the read-only dashboard first.", 409)
+        key = (data["account"], record.selected_homey_id, data["tokens"]["access"])
+        if (homey_session.get("key") == key and homey_session["until"] > time.monotonic()
+                and data["tokens"]["expires"] > time.time() + 30):
+            return homey_session["base"], homey_session["headers"], True
+        homey_session.clear()
         user = profile(data)
         if user["_id"] != data["account"]:
             raise ControlError("Control account identity changed; reconnect controls.", 403)
@@ -204,15 +212,34 @@ def register_homey_control(app, get_auth_record, csrf_valid):
         homey_token = call("POST", base + "/api/manager/users/login", json={"token": delegation})
         if not isinstance(homey_token, str) or not homey_token:
             raise ControlError("Invalid Homey session response.")
-        return base, {"Authorization": "Bearer " + homey_token}
+        headers = {"Authorization": "Bearer " + homey_token}
+        homey_session.update(key=(data["account"], record.selected_homey_id, data["tokens"]["access"]),
+                             base=base, headers=headers, until=time.monotonic() + 600)
+        return base, headers, False
 
-    def catalog(base, headers):
+    def read(record, *readers):
+        """Run Homey reads, signing in again once if a reused session was rejected."""
+        base, headers, reused = connection(record)
+        try:
+            return base, headers, [reader(base, headers) for reader in readers]
+        except ControlError as exc:
+            homey_session.clear()
+            if not reused or exc.status != 401:
+                raise
+        return read(record, *readers)
+
+    def write(method, url, **kwargs):
+        try:
+            call(method, url, **kwargs)
+        except ControlError:
+            homey_session.clear()
+            raise
+
+    def read_devices(base, headers):
         devices = call("GET", base + "/api/manager/devices/device", headers=headers)
-        flows = call("GET", base + "/api/manager/flow/flow", headers=headers)
-        advanced = call("GET", base + "/api/manager/flow/advancedflow", headers=headers)
-        if not all(isinstance(x, dict) for x in (devices, flows, advanced)):
+        if not isinstance(devices, dict):
             raise ControlError("Invalid Homey catalog response.")
-        clean_devices, clean_flows = {}, {}
+        clean_devices = {}
         for key, item in devices.items():
             if (not valid_id(key) or not isinstance(item, dict) or item.get("id") != key
                     or item.get("class") not in ("light", "socket")
@@ -233,13 +260,21 @@ def register_homey_control(app, get_auth_record, csrf_valid):
                         values[name] = val
             clean_devices[key] = {"id": key, "name": item["name"], "values": values,
                                   "available": item.get("available") is not False}
+        return clean_devices
+
+    def read_flows(base, headers):
+        flows = call("GET", base + "/api/manager/flow/flow", headers=headers)
+        advanced = call("GET", base + "/api/manager/flow/advancedflow", headers=headers)
+        if not all(isinstance(x, dict) for x in (flows, advanced)):
+            raise ControlError("Invalid Homey catalog response.")
+        clean_flows = {}
         for kind, entries in (("flow", flows), ("advancedflow", advanced)):
             for key, item in entries.items():
                 if (valid_id(key) and isinstance(item, dict) and item.get("id") == key
                         and isinstance(item.get("name"), str) and item.get("enabled") is True
                         and item.get("triggerable") is True):
                     clean_flows[kind + ":" + key] = {"id": key, "kind": kind, "name": item["name"]}
-        return clean_devices, clean_flows
+        return clean_flows
 
     def valid_id(value):
         return isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value) is not None
@@ -324,15 +359,21 @@ def register_homey_control(app, get_auth_record, csrf_valid):
         if old and old.get("account") != data["account"]:
             raise ControlError("Control store belongs to a different account.", 403)
         store.save(data)
+        homey_session.clear()
         return redirect("/controller", code=303)
 
     @app.get("/homey-control/catalog")
     @route()
     def control_catalog(auth_id, record):
-        base, headers = connection(record)
-        devices, flows = catalog(base, headers)
+        _, _, (devices, flows) = read(record, read_devices, read_flows)
         selected = store.favorites(record.selected_homey_id)
         return jsonify(devices=list(devices.values()), flows=list(flows.values()), favorites=selected)
+
+    @app.get("/homey-control/devices")
+    @route()
+    def control_devices(auth_id, record):
+        _, _, (devices,) = read(record, read_devices)
+        return jsonify(devices=list(devices.values()))
 
     @app.post("/homey-control/favorites")
     @route(mutation=True)
@@ -344,8 +385,7 @@ def register_homey_control(app, get_auth_record, csrf_valid):
                or any(not isinstance(x, str) for x in body[k]) or len(set(body[k])) != len(body[k])
                for k in ("devices", "flows")):
             raise ControlError("Invalid favorites.", 400)
-        base, headers = connection(record)
-        devices, flows = catalog(base, headers)
+        _, _, (devices, flows) = read(record, read_devices, read_flows)
         if not set(body["devices"]) <= devices.keys() or not set(body["flows"]) <= flows.keys():
             raise ControlError("Favorites contain unsupported or unavailable items.", 400)
         store.save_favorites(record.selected_homey_id, body)
@@ -363,13 +403,12 @@ def register_homey_control(app, get_auth_record, csrf_valid):
             raise ControlError("Invalid device action.", 400)
         if device_id not in store.favorites(record.selected_homey_id)["devices"]:
             raise ControlError("Device is not an allowed favorite.", 403)
-        base, headers = connection(record)
-        devices, _ = catalog(base, headers)
+        base, headers, (devices,) = read(record, read_devices)
         device = devices.get(device_id)
         if not device or not device["available"] or cap not in device["values"]:
             raise ControlError("Device or capability is no longer available.", 409)
-        call("PUT", base + "/api/manager/devices/device/" + quote(device_id, safe="") + "/capability/" + cap,
-             headers=headers, json={"value": value})
+        write("PUT", base + "/api/manager/devices/device/" + quote(device_id, safe="") + "/capability/" + cap,
+              headers=headers, json={"value": value})
         return jsonify(ok=True)
 
     @app.post("/homey-control/flow/<kind>/<flow_id>")
@@ -380,9 +419,8 @@ def register_homey_control(app, get_auth_record, csrf_valid):
         key = kind + ":" + flow_id
         if key not in store.favorites(record.selected_homey_id)["flows"]:
             raise ControlError("Flow is not an allowed favorite.", 403)
-        base, headers = connection(record)
-        _, flows = catalog(base, headers)
+        base, headers, (flows,) = read(record, read_flows)
         if key not in flows:
             raise ControlError("Flow is no longer runnable.", 409)
-        call("POST", base + "/api/manager/flow/" + kind + "/" + quote(flow_id, safe="") + "/trigger", headers=headers)
+        write("POST", base + "/api/manager/flow/" + kind + "/" + quote(flow_id, safe="") + "/trigger", headers=headers)
         return jsonify(ok=True)

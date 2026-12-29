@@ -6,7 +6,7 @@ const vm = require("node:vm");
 const source = fs.readFileSync("static/homey-control.js", "utf8");
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
-function harness() {
+function harness({ failing = false } = {}) {
   class Element {
     constructor(tag) {
       this.tag = tag;
@@ -31,7 +31,7 @@ function harness() {
   const calls = [];
   let state = { onoff: true, dim: 0.5 };
   let catalogRequest = null;
-  let catalogFails = false;
+  let catalogFails = failing;
   const document = {
     body: { dataset: { csrf: "fixture" } },
     hidden: false,
@@ -48,14 +48,15 @@ function harness() {
   });
   const fetch = async (path, options) => {
     calls.push({ path, options });
-    if (path.endsWith("/catalog") && catalogRequest) return catalogRequest();
-    if (path.endsWith("/catalog") && catalogFails) throw new Error("offline");
+    const reads = path.endsWith("/catalog") || path.endsWith("/devices");
+    if (reads && catalogRequest) return catalogRequest();
+    if (reads && catalogFails) throw new Error("offline");
     if (path.endsWith("/device/light")) {
       const body = JSON.parse(options.body);
       state = { ...state, [body.capability]: body.value };
     }
     const data = path.endsWith("/status") ? { status: "connected" } :
-      path.endsWith("/catalog") ? catalog() : { ok: true };
+      path.endsWith("/catalog") || path.endsWith("/devices") ? catalog() : { ok: true };
     return { ok: true, status: 200, json: async () => data };
   };
   vm.runInNewContext(source, {
@@ -145,6 +146,19 @@ test("Homey ignores stale poll responses and reports refresh failures", async ()
   ui.setCatalogFails(false);
   await ui.intervals[0].callback();
   assert.ok(!ui.nodes().some((node) => node.textContent.includes("Homey state could not be refreshed")));
+});
+
+test("a failed first load is retried and an action keeps the tiles in place", async () => {
+  const ui = harness({ failing: true });
+  await flush();
+  assert.ok(!ui.button("Turn off"));
+  ui.setCatalogFails(false);
+  await ui.intervals[0].callback();
+  const toggle = ui.button("Turn off");
+  const count = ui.calls.length;
+  await toggle.listeners.click();
+  assert.equal(ui.button("Turn on"), toggle);
+  assert.equal(ui.calls.length, count + 1);
 });
 
 test("a started Flow schedules a state refresh without repeating the action", async () => {

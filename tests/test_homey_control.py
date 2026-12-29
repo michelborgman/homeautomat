@@ -60,6 +60,7 @@ class Provider(BaseHTTPRequestHandler):
     redirect_path = None
     omit_refresh = False
     invalid_write_response = False
+    reject_once = None
 
     def log_message(self, *args):
         pass
@@ -71,6 +72,11 @@ class Provider(BaseHTTPRequestHandler):
         if self.redirect_path and self.redirect_path in self.path:
             self.send_response(302)
             self.send_header("Location", self.server.base + "/unexpected")
+            self.end_headers()
+            return
+        if self.reject_once and self.reject_once in self.path:
+            Provider.reject_once = None
+            self.send_response(401)
             self.end_headers()
             return
         if self.deny and self.deny in self.path:
@@ -147,6 +153,7 @@ class ControlTests(unittest.TestCase):
         Provider.redirect_path = None
         Provider.omit_refresh = False
         Provider.invalid_write_response = False
+        Provider.reject_once = None
         self.store = MemoryControlStore()
         store_patch = patch("homey_control.HomeyControlStore", return_value=self.store)
         store_patch.start()
@@ -262,6 +269,19 @@ class ControlTests(unittest.TestCase):
         Provider.redirect_path = "/api/manager/devices/device"
         self.assertEqual(self.client.get("/homey-control/catalog").status_code, 502)
         self.assertFalse(any(call[1] == "/unexpected" for call in Provider.calls))
+
+    def test_homey_session_is_reused_and_renewed_when_rejected(self):
+        self.connect()
+        self.assertEqual(self.client.get("/homey-control/catalog").status_code, 200)
+        Provider.calls.clear()
+        self.assertEqual(self.client.get("/homey-control/devices").status_code, 200)
+        self.assertEqual([call[1] for call in Provider.calls], ["/api/manager/devices/device"])
+        Provider.calls.clear()
+        Provider.reject_once = "/api/manager/devices/device"
+        self.assertEqual(self.client.get("/homey-control/devices").status_code, 200)
+        self.assertEqual(sum(call[1] == "/api/manager/users/login" for call in Provider.calls), 1)
+        self.record.account_id = "other"
+        self.assertEqual(self.client.get("/homey-control/devices").status_code, 403)
 
     def test_expired_control_access_is_refreshed_and_favorites_persist(self):
         self.connect()

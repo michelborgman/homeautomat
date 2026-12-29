@@ -151,7 +151,10 @@ manually triggerable Flows can be controlled. Do not log OAuth callback query
 strings in a reverse proxy or other access logs. While the dashboard is
 visible, favorite device states refresh every 15 seconds, after actions, and
 when returning to the dashboard. Unsaved brightness and favorite selections
-are preserved during automatic state refreshes.
+are preserved during automatic state refreshes. A failed first load is retried
+on the same schedule. To respond quickly, the application reuses its Homey
+session in memory for up to 10 minutes and signs in again if Homey rejects it,
+so permissions revoked at Athom can take that long to apply.
 
 For Google Calendar, enable the Google Calendar API and configure a Google
 OAuth web application with the exact callback URI ending in

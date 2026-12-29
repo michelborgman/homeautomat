@@ -18,6 +18,7 @@
   let revision = 0;
   let pendingWrites = 0;
   let pollFailed = false;
+  let loadFailed = false;
   let deviceViews = new Map();
 
   const api = async (path, body) => {
@@ -80,24 +81,30 @@
     connected = false;
     try {
       await render();
+      loadFailed = false;
+    } catch (error) {
+      loadFailed = true;
+      throw error;
     } finally {
       refreshing = false;
     }
   };
+  // Existing tiles stay on screen until the replacement content is ready.
   const render = async () => {
-    root.replaceChildren();
     const status = await api("status");
     if (status.status === "setup_required") {
+      root.replaceChildren();
       message.textContent = "Homey controls need a separate control client configuration.";
       return;
     }
     if (status.status === "account_mismatch") {
+      root.replaceChildren();
       message.textContent = "The control account does not match your signed-in account.";
       return;
     }
     if (status.status === "disconnected") {
       message.textContent = "Connect a separate Homey control account.";
-      root.append(button("Connect controls", connect));
+      root.replaceChildren(button("Connect controls", connect));
       return;
     }
     const data = await api("catalog");
@@ -126,8 +133,10 @@
       deviceViews.set(device.id, view);
       if (typeof device.values.onoff === "boolean") {
         view.onoff = button(device.values.onoff ? "Turn off" : "Turn on", async () => {
-          await api(`device/${encodeURIComponent(device.id)}`, { capability: "onoff", value: !device.values.onoff });
-          await refresh();
+          const value = !view.device.values.onoff;
+          await api(`device/${encodeURIComponent(device.id)}`, { capability: "onoff", value });
+          view.device.values = { ...view.device.values, onoff: value };
+          showState(view);
         });
         view.onoff.className = "device-toggle";
         view.onoff.setAttribute("aria-label", `${device.values.onoff ? "Turn off" : "Turn on"} ${device.name}`);
@@ -153,8 +162,11 @@
         view.dim = dim;
         view.brightness = brightness;
         row.append(dim, brightness, button("Set brightness", async () => {
-          await api(`device/${encodeURIComponent(device.id)}`, { capability: "dim", value: Number(dim.value) / 100 });
-          await refresh();
+          const value = Number(dim.value) / 100;
+          await api(`device/${encodeURIComponent(device.id)}`, { capability: "dim", value });
+          if (Number(dim.value) / 100 === value) view.dirty = false;
+          view.device.values = { ...view.device.values, dim: value };
+          showState(view);
         }));
       }
       view.status.textContent = device.available ? "" : " Unavailable";
@@ -167,12 +179,13 @@
         message.textContent = "Flow started.";
       }));
     }
-    if (!panel.childNodes.length && !flows.childNodes.length) root.append(element("p", "No available favorites selected."));
-    if (panel.childNodes.length) root.append(panel);
+    const content = [];
+    if (!panel.childNodes.length && !flows.childNodes.length) content.push(element("p", "No available favorites selected."));
+    if (panel.childNodes.length) content.push(panel);
     if (flows.childNodes.length) {
       const title = element("span", "Flows");
       title.className = "flow-label";
-      root.append(title, flows);
+      content.push(title, flows);
     }
     const settings = element("details");
     settings.append(element("summary", "Choose shared favorites"));
@@ -200,14 +213,40 @@
     const actions = element("div");
     actions.className = "homey-actions";
     actions.append(button("Refresh", refresh), button("Reconnect controls", connect));
-    root.append(settings, actions);
+    root.replaceChildren(...content, settings, actions);
+  };
+  const showState = (view) => {
+    if (view.onoff) {
+      const known = typeof view.device.values.onoff === "boolean";
+      const label = view.device.values.onoff ? "Turn off" : "Turn on";
+      view.onoff.disabled = !known;
+      view.onoff.textContent = known ? label : "State unavailable";
+      view.onoff.setAttribute("aria-label", known
+        ? `${label} ${view.device.name}`
+        : `${view.device.name} state unavailable`);
+      view.state.textContent = known ? (view.device.values.onoff ? "On" : "Off") : "State unavailable";
+    }
+    if (view.dim) {
+      const known = typeof view.device.values.dim === "number";
+      view.dim.disabled = !known;
+      if (known && !view.dirty && document.activeElement !== view.dim) {
+        view.dim.value = String(Math.round(view.device.values.dim * 100));
+      }
+      view.brightness.textContent = known ? `${view.dim.value}%` : "Unavailable";
+    }
+  };
+  const load = () => {
+    message.textContent = "Loading Homey…";
+    return refresh().catch((error) => { message.textContent = error.message; });
   };
   const refreshStates = async () => {
-    if (document.hidden || !connected || refreshing || polling || pendingWrites) return;
+    if (document.hidden || refreshing || polling || pendingWrites) return;
+    if (loadFailed) return load();
+    if (!connected) return;
     polling = true;
     const started = revision;
     try {
-      const data = await api("catalog");
+      const data = await api("devices");
       if (revision !== started || refreshing || pendingWrites) return;
       const devices = new Map(data.devices.map((device) => [device.id, device]));
       for (const [id, view] of deviceViews) {
@@ -224,23 +263,7 @@
         }
         view.device.values = latest.values;
         view.status.textContent = latest.available ? "" : " Unavailable";
-        if (view.onoff) {
-          const known = typeof latest.values.onoff === "boolean";
-          view.onoff.disabled = !known;
-          view.onoff.textContent = known ? (latest.values.onoff ? "Turn off" : "Turn on") : "State unavailable";
-          view.onoff.setAttribute("aria-label", known
-            ? `${latest.values.onoff ? "Turn off" : "Turn on"} ${view.device.name}`
-            : `${view.device.name} state unavailable`);
-          view.state.textContent = known ? (latest.values.onoff ? "On" : "Off") : "State unavailable";
-        }
-        if (view.dim) {
-          const known = typeof latest.values.dim === "number";
-          view.dim.disabled = !known;
-          if (known && !view.dirty && document.activeElement !== view.dim) {
-            view.dim.value = String(Math.round(latest.values.dim * 100));
-          }
-          view.brightness.textContent = known ? `${view.dim.value}%` : "Unavailable";
-        }
+        showState(view);
       }
       if (pollFailed) message.textContent = "";
       pollFailed = false;
@@ -255,5 +278,5 @@
   };
   setInterval(refreshStates, 15000);
   document.addEventListener("visibilitychange", refreshStates);
-  refresh().catch((error) => { message.textContent = error.message; });
+  load();
 })();
