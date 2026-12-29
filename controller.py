@@ -5,13 +5,18 @@ from __future__ import annotations
 import ipaddress
 import re
 import socket
+import time
+from email.utils import parsedate_to_datetime
 from urllib.parse import urlsplit
+from xml.etree import ElementTree
 
 import requests
 
 
 WEATHER_URL = "https://data.buienradar.nl/2.0/feed/json"
-BLOCK_TYPES = {"weather", "calendar", "homey", "volumio", "grafana"}
+NEWS_URL = "https://www.volkskrant.nl/voorpagina/rss.xml"
+NEWS_MAX_BYTES = 1_000_000
+BLOCK_TYPES = {"weather", "news", "calendar", "homey", "volumio", "grafana"}
 BLOCK_SIZES = {"small", "medium", "large", "wide"}
 _BLOCK_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 _PLAYER_COMMANDS = {"play", "pause", "toggle", "stop", "prev", "next"}
@@ -60,11 +65,78 @@ DEFAULT_LAYOUT = {
     "version": 1,
     "blocks": [
         {"id": "weather", "type": "weather", "size": "medium"},
+        {"id": "news", "type": "news", "size": "medium"},
         {"id": "calendar", "type": "calendar", "size": "large"},
         {"id": "homey", "type": "homey", "size": "wide"},
-        {"id": "music", "type": "volumio", "size": "medium"},
+        {"id": "music", "type": "volumio", "size": "large"},
     ],
 }
+
+
+class NewsClient:
+    """Front-page headlines from the public de Volkskrant RSS feed."""
+
+    def __init__(self, *, timeout=6.0, http=None, clock=time.monotonic):
+        self.timeout = timeout
+        self.http = http or requests.Session()
+        self.http.trust_env = False
+        self.clock = clock
+        self._cached = None
+
+    def headlines(self):
+        now = self.clock()
+        if self._cached and now < self._cached[0]:
+            return self._cached[1]
+        data = {"items": self._parse(self._download())}
+        self._cached = (now + 300, data)
+        return data
+
+    def _download(self):
+        try:
+            response = self.http.get(
+                NEWS_URL, timeout=self.timeout, allow_redirects=False, stream=True
+            )
+            try:
+                if response.is_redirect:
+                    raise IntegrationUnavailable("News service redirected the request.")
+                response.raise_for_status()
+                content = bytearray()
+                for chunk in response.iter_content(65536):
+                    content.extend(chunk)
+                    if len(content) > NEWS_MAX_BYTES:
+                        raise IntegrationUnavailable("News feed is too large.")
+            finally:
+                response.close()
+        except requests.RequestException:
+            raise IntegrationUnavailable("News service is unavailable.") from None
+        return bytes(content)
+
+    @staticmethod
+    def _parse(content):
+        try:
+            text = content.decode("utf-8-sig")
+            # Refuse DTDs so the feed cannot define expanding entities.
+            if "<!DOCTYPE" in text or "<!ENTITY" in text:
+                raise IntegrationUnavailable("News service returned invalid data.")
+            root = ElementTree.fromstring(text)
+        except (UnicodeDecodeError, ElementTree.ParseError):
+            raise IntegrationUnavailable("News service returned invalid data.") from None
+        items = []
+        for node in root.iter("item"):
+            title = (node.findtext("title") or "").strip()
+            link = (node.findtext("link") or "").strip()
+            if not title or not link.startswith("https://www.volkskrant.nl/"):
+                continue
+            try:
+                published = parsedate_to_datetime(node.findtext("pubDate") or "").isoformat()
+            except (TypeError, ValueError):
+                published = None
+            items.append({"title": title, "link": link, "published": published})
+            if len(items) == 5:
+                break
+        if not items:
+            raise IntegrationUnavailable("News service returned no headlines.")
+        return items
 
 
 class BuienradarClient:

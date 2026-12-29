@@ -36,6 +36,12 @@
           <div class="forecast" id="forecast" aria-label="Five day forecast"></div>
         </article>
 
+        <article class="card news-card" data-widget="news">
+          <div class="card-head"><span class="kicker">HEADLINES</span><img class="source-logo" src="{{ url_for('static', filename='volkskrant.svg') }}" alt="de Volkskrant" width="117" height="18"></div>
+          <p class="muted" id="news-status" role="status">Loading headlines…</p>
+          <ul class="news-list" id="news-list"></ul>
+        </article>
+
         <article class="card calendar-card" data-widget="calendar">
           <div class="card-head"><span class="kicker">THREE WEEKS AT A GLANCE</span><span class="source-label">Google Calendar · read-only</span></div>
           <h2>Calendar</h2>
@@ -78,12 +84,12 @@
 
       <section class="edit-panel hidden" id="edit-panel" aria-label="Layout editor">
         <div class="edit-heading"><div><p class="eyebrow">MAKE IT YOURS</p><h2>Arrange your home</h2></div><button class="save-button" id="save-layout" type="button">Save layout</button></div>
-        <p class="muted" id="layout-instructions">Drag a handle to reorder, or focus it and use the up and down arrow keys. Save to share your arrangement with every browser.</p>
+        <p class="muted" id="layout-instructions">Drag a handle to reorder, or focus it and use the up and down arrow keys. Two half-width blocks in a row sit side by side. Save to share your arrangement with every browser.</p>
         <p class="muted" id="layout-status" role="status" aria-live="polite"></p>
         <div id="layout-editor" class="editor-list"></div>
-        <div class="add-row"><label for="add-block">Add a block</label><select id="add-block"><option value="">Choose a block…</option><option value="weather">Weather</option><option value="calendar">Calendar</option><option value="homey">Homey</option><option value="volumio">Music</option><option value="grafana">Insights</option></select><button type="button" id="add-block-button">Add block</button></div>
+        <div class="add-row"><label for="add-block">Add a block</label><select id="add-block"><option value="">Choose a block…</option><option value="weather">Weather</option><option value="news">News</option><option value="calendar">Calendar</option><option value="homey">Homey</option><option value="volumio">Music</option><option value="grafana">Insights</option></select><button type="button" id="add-block-button">Add block</button></div>
       </section>
-      <button class="edit-button edit-toggle" id="edit-toggle" type="button" aria-pressed="false" aria-controls="edit-panel">✦ &nbsp;Edit layout</button>
+      <button class="edit-button edit-toggle" id="edit-toggle" type="button" aria-pressed="false" aria-controls="edit-panel">Edit layout</button>
       <footer><span>Made for the little moments at home.</span><a href="{{ url_for('dashboard') }}">Observer &amp; insights</a></footer>
     </main>
   </body>

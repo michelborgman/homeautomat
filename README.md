@@ -95,11 +95,18 @@ The separate `/controller` page is a touch-first home overview. It includes a
 shared, editable card layout stored in PostgreSQL, a read-only Buienradar
 weather card, and Volumio status, browsing, and explicit playback buttons. Its
 dark, responsive presentation adapts to tablet and smaller screens.
-The layout supports Weather, Calendar, Homey, Music, and Insights blocks; it
-shows each block full width. Use **Edit layout** below the blocks to drag
-handles (or use arrow keys on a focused handle), add or remove blocks, then
-save the shared order. Existing block IDs and stored sizes are preserved;
-sizes no longer affect presentation. It does not add movie suggestions.
+The layout supports Weather, News, Calendar, Homey, Music, and Insights blocks.
+Use **Edit layout** below the blocks to drag handles (or use arrow keys on a
+focused handle), switch a block between half and full width, add or remove
+blocks, then save. Two half-width blocks that follow each other sit side by
+side; screens narrower than 700 px show one column. A layout saved before this
+option keeps its stored sizes (small and medium are now half width) and does
+not gain the News block until you add it. It does not add movie suggestions.
+
+The News block shows five front-page headlines from the public de Volkskrant
+RSS feed, fetched by the server and cached for five minutes. No Volkskrant
+account or password is used or stored; a headline opens on volkskrant.nl, where
+your own browser sign-in applies.
 The existing `/` device view, observer API,
 and Grafana dashboard are unchanged.
 
@@ -147,11 +154,13 @@ Configure the exact callback URL in the Homey developer app.
 Sign in to the dashboard with the same Homey account, select the Homey, and
 use **Connect controls**. Choose shared favorites explicitly before operating
 them. Only selected lights and sockets with supported capabilities and selected
-manually triggerable Flows can be controlled. Do not log OAuth callback query
+manually triggerable Flows can be controlled. Tap a device tile to switch it;
+for dimmable lights, swipe the tile sideways and release to set brightness (or
+use the arrow keys on the focused brightness slider). Do not log OAuth callback query
 strings in a reverse proxy or other access logs. While the dashboard is
 visible, favorite device states refresh every 15 seconds, after actions, and
-when returning to the dashboard. Unsaved brightness and favorite selections
-are preserved during automatic state refreshes. A failed first load is retried
+when returning to the dashboard. In-progress brightness changes and unsaved
+favorite selections are preserved during automatic state refreshes. A failed first load is retried
 on the same schedule. To respond quickly, the application reuses its Homey
 session in memory for up to 10 minutes and signs in again if Homey rejects it,
 so permissions revoked at Athom can take that long to apply.

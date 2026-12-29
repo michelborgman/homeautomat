@@ -10,6 +10,7 @@ from controller import (
     DEFAULT_LAYOUT,
     IntegrationUnavailable,
     InvalidIntegrationInput,
+    NewsClient,
     VolumioClient,
     validate_layout,
 )
@@ -27,6 +28,14 @@ class FakeResponse:
 
     def json(self):
         return self.value
+
+
+class FakeFeed(FakeResponse):
+    def iter_content(self, _size):
+        yield self.value
+
+    def close(self):
+        pass
 
 
 class FakeHTTP:
@@ -177,6 +186,39 @@ class ControllerClientTests(unittest.TestCase):
             thread.join()
             server.server_close()
         self.assertEqual(received, [("/api/v1/addPlay", item)])
+
+    def test_news_returns_five_trusted_headlines_and_caches_them(self):
+        item = (
+            "<item><title><![CDATA[Story {0}]]></title>"
+            "<link>https://www.volkskrant.nl/a~{0}</link>"
+            "<pubDate>Wed, 07 Jan 2026 10:0{0}:00 GMT</pubDate></item>"
+        )
+        foreign = "<item><title>Bad</title><link>javascript:alert(1)</link></item>"
+        feed = f"<rss><channel>{foreign}{''.join(item.format(n) for n in range(7))}</channel></rss>"
+        http = FakeHTTP(FakeFeed(feed.encode()))
+        now = [0]
+        client = NewsClient(http=http, clock=lambda: now[0])
+        items = client.headlines()["items"]
+        self.assertEqual([entry["title"] for entry in items], [f"Story {n}" for n in range(5)])
+        self.assertEqual(items[0]["published"], "2026-01-07T10:00:00+00:00")
+        client.headlines()
+        self.assertEqual(len(http.calls), 1)
+        now[0] = 301
+        client.headlines()
+        self.assertEqual(len(http.calls), 2)
+        self.assertFalse(http.calls[0][1]["allow_redirects"])
+
+    def test_news_rejects_entities_oversized_and_failed_feeds(self):
+        for response in (
+            FakeFeed(b'<!DOCTYPE r [<!ENTITY a "a">]><rss/>'),
+            FakeFeed(b"x" * 1_000_001),
+            FakeFeed(b"<rss>"),
+            FakeFeed(b"<rss/>"),
+            FakeFeed(b"<rss/>", status=503),
+            FakeFeed(b"<rss/>", redirect=True),
+        ):
+            with self.assertRaises(IntegrationUnavailable):
+                NewsClient(http=FakeHTTP(response)).headlines()
 
     def test_weather_failure_is_reported_without_provider_details(self):
         http = FakeHTTP(FakeResponse({}, status=503))

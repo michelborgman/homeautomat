@@ -32,6 +32,7 @@ from controller import (
     DEFAULT_LAYOUT,
     IntegrationUnavailable,
     InvalidIntegrationInput,
+    NewsClient,
     VolumioClient,
     validate_layout,
 )
@@ -622,6 +623,9 @@ def create_app(config: dict | None = None) -> Flask:
     app.extensions["buienradar_client"] = BuienradarClient(
         timeout=app.config["HOMEY_HTTP_TIMEOUT"]
     )
+    app.extensions["news_client"] = NewsClient(
+        timeout=app.config["HOMEY_HTTP_TIMEOUT"]
+    )
     app.extensions["volumio_client"] = None
     app.extensions["volumio_client_error"] = None
     if app.config["VOLUMIO_BASE_URL"]:
@@ -680,7 +684,7 @@ def create_app(config: dict | None = None) -> Flask:
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Content-Security-Policy"] = (
-            "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; "
+            "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self'; "
             "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
         )
         return response
@@ -1289,6 +1293,17 @@ def create_app(config: dict | None = None) -> Flask:
             )
         except IntegrationUnavailable:
             return jsonify({"error": "weather service unavailable"}), 503
+        return jsonify(data)
+
+    @app.get("/api/v1/controller/news")
+    def controller_news():
+        _auth_id, record = get_auth_record()
+        if record is None:
+            return api_denied()
+        try:
+            data = app.extensions["news_client"].headlines()
+        except IntegrationUnavailable:
+            return jsonify({"error": "news service unavailable"}), 503
         return jsonify(data)
 
     @app.get("/api/v1/controller/volumio/state")

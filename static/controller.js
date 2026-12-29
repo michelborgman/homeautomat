@@ -3,6 +3,7 @@
   const errorBox = document.querySelector("#app-error");
   const nameByType = {
     weather: "Weather",
+    news: "News",
     calendar: "Calendar",
     homey: "Homey",
     volumio: "Music",
@@ -83,6 +84,18 @@
         reorder(index, target);
         editor.children[target].children[0].focus();
       });
+      const width = document.createElement("button");
+      width.type = "button";
+      const half = block.size === "small" || block.size === "medium";
+      width.textContent = half ? "Half width" : "Full width";
+      width.setAttribute("aria-label",
+        `${nameByType[block.type]}: ${width.textContent}. Change to ${half ? "full" : "half"} width`);
+      width.addEventListener("click", () => {
+        if (!editing || saving || drag) return;
+        block.size = half ? "large" : "medium";
+        applyLayout(layout);
+        editor.children[index].children[2].focus();
+      });
       const remove = document.createElement("button");
       remove.type = "button";
       remove.textContent = "Remove";
@@ -92,7 +105,7 @@
         layout.blocks.splice(index, 1);
         applyLayout(layout);
       });
-      row.append(handle, title, remove);
+      row.append(handle, title, width, remove);
       editor.append(row);
     });
     document.querySelector("#add-block-button").disabled = layout.blocks.length >= 12;
@@ -181,7 +194,7 @@
     editing = !editing;
     document.querySelector("#edit-panel").classList.toggle("hidden", !editing);
     event.currentTarget.setAttribute("aria-pressed", String(editing));
-    event.currentTarget.textContent = editing ? "Done arranging" : "✦  Edit layout";
+    event.currentTarget.textContent = editing ? "Done arranging" : "Edit layout";
   });
   document.querySelector("#save-layout").addEventListener("click", async () => {
     if (!editing || saving || drag || !layout) return;
@@ -197,7 +210,7 @@
       editing = false;
       document.querySelector("#edit-panel").classList.add("hidden");
       document.querySelector("#edit-toggle").setAttribute("aria-pressed", "false");
-      document.querySelector("#edit-toggle").textContent = "✦  Edit layout";
+      document.querySelector("#edit-toggle").textContent = "Edit layout";
     } catch (error) {
       showError("Layout was not saved. " + error.message);
     } finally {
@@ -274,6 +287,33 @@
     } catch (error) {
       document.querySelector("#weather-description").textContent = "Weather unavailable";
       showError(error.message);
+    }
+  };
+
+  const loadNews = async () => {
+    const list = document.querySelector("#news-list");
+    if (!list || document.hidden) return;
+    const status = document.querySelector("#news-status");
+    try {
+      const data = await request("/api/v1/controller/news");
+      list.replaceChildren(...(data.items || []).map((item) => {
+        const row = document.createElement("li");
+        const link = document.createElement("a");
+        link.href = item.link;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = item.title;
+        const published = document.createElement("time");
+        const date = item.published ? new Date(item.published) : null;
+        published.textContent = date && !Number.isNaN(date.getTime())
+          ? new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(date)
+          : "";
+        row.append(published, link);
+        return row;
+      }));
+      status.textContent = "";
+    } catch {
+      status.textContent = "Headlines are unavailable right now.";
     }
   };
 
@@ -420,4 +460,6 @@
   initializeLayout();
   describeWeather();
   loadMusic();
+  loadNews();
+  setInterval(loadNews, 300000);
 })();
