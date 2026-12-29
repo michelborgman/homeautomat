@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import ipaddress
+import json
 import re
 import socket
 import time
+from datetime import date, datetime
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlsplit
 from xml.etree import ElementTree
+from zoneinfo import ZoneInfo
 
 import requests
 
@@ -16,7 +19,10 @@ import requests
 WEATHER_URL = "https://data.buienradar.nl/2.0/feed/json"
 NEWS_URL = "https://www.volkskrant.nl/voorpagina/rss.xml"
 NEWS_MAX_BYTES = 1_000_000
-BLOCK_TYPES = {"weather", "news", "calendar", "homey", "volumio", "grafana"}
+WASTE_URL = "https://www.rova.nl/api/waste-calendar/upcoming"
+WASTE_MAX_BYTES = 100_000
+_WASTE_TYPES = {"PMD": "pmd", "GFT": "gft", "PAP": "paper"}
+BLOCK_TYPES = {"weather", "news", "waste", "calendar", "homey", "volumio", "grafana"}
 BLOCK_SIZES = {"small", "medium", "large", "wide"}
 _BLOCK_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 _PLAYER_COMMANDS = {"play", "pause", "toggle", "stop", "prev", "next"}
@@ -66,11 +72,88 @@ DEFAULT_LAYOUT = {
     "blocks": [
         {"id": "weather", "type": "weather", "size": "medium"},
         {"id": "news", "type": "news", "size": "medium"},
+        {"id": "waste", "type": "waste", "size": "small"},
         {"id": "calendar", "type": "calendar", "size": "large"},
         {"id": "homey", "type": "homey", "size": "wide"},
         {"id": "music", "type": "volumio", "size": "large"},
     ],
 }
+
+
+def _download_limited(http, url, *, timeout, max_bytes, label, params=None):
+    try:
+        response = http.get(
+            url, params=params, timeout=timeout, allow_redirects=False, stream=True
+        )
+        try:
+            if response.is_redirect:
+                raise IntegrationUnavailable(f"{label} service redirected the request.")
+            response.raise_for_status()
+            content = bytearray()
+            for chunk in response.iter_content(65536):
+                content.extend(chunk)
+                if len(content) > max_bytes:
+                    raise IntegrationUnavailable(f"{label} response is too large.")
+        finally:
+            response.close()
+    except requests.RequestException:
+        raise IntegrationUnavailable(f"{label} service is unavailable.") from None
+    return bytes(content)
+
+
+class WasteClient:
+    """Upcoming household waste collections from the ROVA calendar."""
+
+    def __init__(
+        self, postalcode, house_number, addition="", *, timeout=6.0, http=None,
+        clock=time.monotonic, today=None,
+    ):
+        postalcode = str(postalcode or "").replace(" ", "").upper()
+        house_number = str(house_number or "").strip()
+        addition = str(addition or "").strip()
+        if not (
+            re.fullmatch(r"[1-9][0-9]{3}[A-Z]{2}", postalcode)
+            and re.fullmatch(r"[1-9][0-9]{0,4}", house_number)
+            and re.fullmatch(r"[A-Za-z0-9-]{0,10}", addition)
+        ):
+            raise InvalidIntegrationInput("Waste collection address is invalid.")
+        self.params = {
+            "postalcode": postalcode, "houseNumber": house_number,
+            "addition": addition, "take": 8,
+        }
+        self.timeout = timeout
+        self.http = http or requests.Session()
+        self.http.trust_env = False
+        self.clock = clock
+        self.today = today or (lambda: datetime.now(ZoneInfo("Europe/Amsterdam")).date())
+        self._cached = None
+
+    def upcoming(self):
+        now = self.clock()
+        if not self._cached or now >= self._cached[0]:
+            content = _download_limited(
+                self.http, WASTE_URL, params=self.params, timeout=self.timeout,
+                max_bytes=WASTE_MAX_BYTES, label="Waste calendar",
+            )
+            self._cached = (now + 3600, self._parse(content))
+        today = self.today().isoformat()
+        return {"items": [item for item in self._cached[1] if item["date"] >= today][:3]}
+
+    @staticmethod
+    def _parse(content):
+        try:
+            entries = json.loads(content)
+            items = [
+                {
+                    "date": date.fromisoformat(entry["date"][:10]).isoformat(),
+                    "type": _WASTE_TYPES.get(entry["wasteType"]["code"], "other"),
+                    "title": str(entry["wasteType"]["title"]),
+                }
+                for entry in entries
+            ]
+        except (ValueError, TypeError, KeyError):
+            raise IntegrationUnavailable("Waste calendar returned invalid data.") from None
+        return sorted(items, key=lambda item: item["date"])
 
 
 class NewsClient:
@@ -92,24 +175,9 @@ class NewsClient:
         return data
 
     def _download(self):
-        try:
-            response = self.http.get(
-                NEWS_URL, timeout=self.timeout, allow_redirects=False, stream=True
-            )
-            try:
-                if response.is_redirect:
-                    raise IntegrationUnavailable("News service redirected the request.")
-                response.raise_for_status()
-                content = bytearray()
-                for chunk in response.iter_content(65536):
-                    content.extend(chunk)
-                    if len(content) > NEWS_MAX_BYTES:
-                        raise IntegrationUnavailable("News feed is too large.")
-            finally:
-                response.close()
-        except requests.RequestException:
-            raise IntegrationUnavailable("News service is unavailable.") from None
-        return bytes(content)
+        return _download_limited(
+            self.http, NEWS_URL, timeout=self.timeout, max_bytes=NEWS_MAX_BYTES, label="News"
+        )
 
     @staticmethod
     def _parse(content):
