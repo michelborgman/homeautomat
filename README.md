@@ -96,7 +96,11 @@ shared, editable card layout stored in PostgreSQL, a read-only Buienradar
 weather card, and Volumio status, browsing, and explicit playback buttons. Its
 dark, responsive presentation adapts to tablet and smaller screens.
 The layout supports Weather, Calendar, Homey, Music, and Insights blocks; it
-does not add movie suggestions. The existing `/` device view, observer API,
+shows each block full width. Use **Edit layout** below the blocks to drag
+handles (or use arrow keys on a focused handle), add or remove blocks, then
+save the shared order. Existing block IDs and stored sizes are preserved;
+sizes no longer affect presentation. It does not add movie suggestions.
+The existing `/` device view, observer API,
 and Grafana dashboard are unchanged.
 
 Apply the updated `schema.sql` before using the shared layout. This adds the
@@ -180,9 +184,9 @@ service can write to the directory if systemd filesystem restrictions apply.
 Configure Google's consent screen and test users as required by your Google
 project, then use **Connect Google Calendar (read-only)** and choose the
 calendars to share on the dashboard. Selected events are visible to signed-in
-dashboard users in a Monday-first month grid with ISO week numbers. Navigate
-with previous, next and Today; times use the browser's local time zone.
-The displayed grid includes adjacent-month days. At most 50 events are shown
+dashboard users in a three-week grid starting on the current Monday, with ISO
+week numbers and a clearly marked today. Navigate by week or reset with Today;
+times use the browser's local time zone. At most 50 events are shown
 across the selected calendars; a warning appears if more may be missing.
 The events API without query parameters still returns the next seven days.
 For a custom window, supply exactly one RFC 3339 `start` and `end` timestamp
