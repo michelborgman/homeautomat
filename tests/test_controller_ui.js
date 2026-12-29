@@ -154,6 +154,20 @@ test("layout supports pointer drop, cancel, keyboard reorder and persists the dr
   assert.equal(JSON.parse(save.options.body).blocks[1].size, "medium");
 });
 
+test("a block can switch between half and full width", async () => {
+  const ui = harness({ blocks: [{ id: "weather", type: "weather", size: "medium" }] });
+  await flush();
+  const open = ui.get("#edit-toggle");
+  open.listeners.click({ currentTarget: open });
+  const width = () => ui.get("#layout-editor").children[0].children[2];
+  assert.equal(width().textContent, "Half width");
+  width().listeners.click();
+  assert.equal(width().textContent, "Full width");
+  await ui.get("#save-layout").listeners.click();
+  const save = ui.calls.find((call) => call.path.endsWith("/layout") && call.options.method === "PUT");
+  assert.equal(JSON.parse(save.options.body).blocks[0].size, "large");
+});
+
 test("music tracks external changes and refreshes after commands without resetting browse", async () => {
   const ui = harness();
   await flush();

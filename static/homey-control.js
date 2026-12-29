@@ -119,59 +119,9 @@
     const flows = element("div");
     flows.className = "homey-flows";
     for (const device of data.devices.filter((item) => selectedDevices.has(item.id))) {
-      const row = element("div");
-      row.className = "device-tile";
-      const top = element("div");
-      top.className = "device-top";
-      const icon = element("span", "✦");
-      icon.className = "device-icon";
-      icon.setAttribute("aria-hidden", "true");
-      top.append(icon);
-      const state = element("span");
-      state.className = "device-state";
-      const view = { device, onoff: null, dim: null, brightness: null, dirty: false, state, status: element("span") };
+      const view = deviceTile(device);
       deviceViews.set(device.id, view);
-      if (typeof device.values.onoff === "boolean") {
-        view.onoff = button(device.values.onoff ? "Turn off" : "Turn on", async () => {
-          const value = !view.device.values.onoff;
-          await api(`device/${encodeURIComponent(device.id)}`, { capability: "onoff", value });
-          view.device.values = { ...view.device.values, onoff: value };
-          showState(view);
-        });
-        view.onoff.className = "device-toggle";
-        view.onoff.setAttribute("aria-label", `${device.values.onoff ? "Turn off" : "Turn on"} ${device.name}`);
-        top.append(view.onoff);
-        state.textContent = device.values.onoff ? "On" : "Off";
-      } else {
-        state.textContent = "State unavailable";
-      }
-      row.append(top, element("strong", device.name), state);
-      if (typeof device.values.dim === "number") {
-        const dim = element("input");
-        dim.type = "range";
-        dim.min = "0";
-        dim.max = "100";
-        dim.value = String(Math.round(device.values.dim * 100));
-        dim.setAttribute("aria-label", `Brightness for ${device.name}`);
-        const brightness = element("span", `${dim.value}%`);
-        brightness.className = "brightness-value";
-        dim.addEventListener("input", () => {
-          view.dirty = true;
-          brightness.textContent = `${dim.value}%`;
-        });
-        view.dim = dim;
-        view.brightness = brightness;
-        row.append(dim, brightness, button("Set brightness", async () => {
-          const value = Number(dim.value) / 100;
-          await api(`device/${encodeURIComponent(device.id)}`, { capability: "dim", value });
-          if (Number(dim.value) / 100 === value) view.dirty = false;
-          view.device.values = { ...view.device.values, dim: value };
-          showState(view);
-        }));
-      }
-      view.status.textContent = device.available ? "" : " Unavailable";
-      row.append(view.status);
-      panel.append(row);
+      panel.append(view.tile);
     }
     for (const flow of data.flows.filter((item) => selectedFlows.has(`${item.kind}:${item.id}`))) {
       flows.append(button(`Run ${flow.name}`, async () => {
@@ -182,6 +132,11 @@
     const content = [];
     if (!panel.childNodes.length && !flows.childNodes.length) content.push(element("p", "No available favorites selected."));
     if (panel.childNodes.length) content.push(panel);
+    if ([...deviceViews.values()].some((view) => view.range)) {
+      const hint = element("p", "Tap a tile to switch it. Swipe sideways to set brightness.");
+      hint.className = "device-hint";
+      content.push(hint);
+    }
     if (flows.childNodes.length) {
       const title = element("span", "Flows");
       title.className = "flow-label";
@@ -216,24 +171,147 @@
     root.replaceChildren(...content, settings, actions);
   };
   const showState = (view) => {
-    if (view.onoff) {
-      const known = typeof view.device.values.onoff === "boolean";
-      const label = view.device.values.onoff ? "Turn off" : "Turn on";
-      view.onoff.disabled = !known;
-      view.onoff.textContent = known ? label : "State unavailable";
-      view.onoff.setAttribute("aria-label", known
-        ? `${label} ${view.device.name}`
-        : `${view.device.name} state unavailable`);
-      view.state.textContent = known ? (view.device.values.onoff ? "On" : "Off") : "State unavailable";
+    const { onoff, dim } = view.device.values;
+    const available = view.device.available !== false;
+    const switchable = typeof onoff === "boolean";
+    const dimmable = Boolean(view.range) && typeof dim === "number";
+    const percent = view.preview ?? (dimmable ? Math.round(dim * 100) : null);
+    const parts = [];
+    if (switchable) parts.push(onoff ? "On" : "Off");
+    if (dimmable) parts.push(`${percent}%`);
+    const text = !available ? "Unavailable" : parts.join(" · ") || "State unavailable";
+    const on = available && onoff === true;
+    view.state.textContent = text;
+    view.tile.className = on ? "device-tile is-on" : "device-tile";
+    view.toggle.disabled = !available || !(switchable || dimmable);
+    view.toggle.setAttribute("aria-label", `${view.device.name}, ${text}`);
+    if (switchable) view.toggle.setAttribute("aria-pressed", String(onoff));
+    if (view.range) {
+      view.range.disabled = !available || !dimmable;
+      view.range.value = String(percent ?? 0);
+      view.fill.style.width = available && percent !== null ? `${percent}%` : "0%";
     }
-    if (view.dim) {
-      const known = typeof view.device.values.dim === "number";
-      view.dim.disabled = !known;
-      if (known && !view.dirty && document.activeElement !== view.dim) {
-        view.dim.value = String(Math.round(view.device.values.dim * 100));
+  };
+  // Only one brightness write runs at a time; later changes replace the queued value.
+  const setBrightness = async (view, percent) => {
+    view.preview = percent;
+    view.queued = percent;
+    showState(view);
+    if (view.sending) return;
+    view.sending = true;
+    message.textContent = "";
+    try {
+      while (view.queued !== null) {
+        const value = view.queued / 100;
+        view.queued = null;
+        await api(`device/${encodeURIComponent(view.device.id)}`, { capability: "dim", value });
+        view.device.values = { ...view.device.values, dim: value };
       }
-      view.brightness.textContent = known ? `${view.dim.value}%` : "Unavailable";
+    } catch (error) {
+      view.queued = null;
+      message.textContent = error.message;
+    } finally {
+      view.sending = false;
+      if (!view.drag?.active) view.preview = null;
+      showState(view);
     }
+  };
+  const deviceTile = (device) => {
+    const tile = element("div");
+    const toggle = element("button");
+    toggle.type = "button";
+    toggle.className = "device-toggle";
+    const state = element("span");
+    state.className = "device-state";
+    toggle.append(element("strong", device.name), state);
+    const view = {
+      device, tile, toggle, state, range: null, fill: null,
+      preview: null, queued: null, sending: false, switching: false, drag: null, swiped: false,
+    };
+
+    toggle.addEventListener("click", async (event) => {
+      // A swipe may be followed by a click; keyboard clicks have no detail count.
+      const swiped = view.swiped && event?.detail !== 0;
+      view.swiped = false;
+      if (swiped || view.switching || typeof view.device.values.onoff !== "boolean") return;
+      view.switching = true;
+      message.textContent = "";
+      try {
+        const value = !view.device.values.onoff;
+        await api(`device/${encodeURIComponent(device.id)}`, { capability: "onoff", value });
+        view.device.values = { ...view.device.values, onoff: value };
+      } catch (error) {
+        message.textContent = error.message;
+      } finally {
+        view.switching = false;
+        showState(view);
+      }
+    });
+
+    if (typeof device.values.dim !== "number") {
+      tile.append(toggle);
+      showState(view);
+      return view;
+    }
+
+    view.fill = element("span");
+    view.fill.className = "device-fill";
+    view.fill.setAttribute("aria-hidden", "true");
+    const range = element("input");
+    range.type = "range";
+    range.className = "device-range";
+    range.min = "0";
+    range.max = "100";
+    range.step = "5";
+    range.setAttribute("aria-label", `Brightness for ${device.name}`);
+    range.addEventListener("input", () => {
+      view.preview = Number(range.value);
+      showState(view);
+    });
+    range.addEventListener("change", () => setBrightness(view, Number(range.value)));
+    view.range = range;
+    toggle.className = "device-toggle is-slider";
+
+    const position = (event) => {
+      const rect = toggle.getBoundingClientRect();
+      return Math.round(Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width)) * 100);
+    };
+    const endDrag = (event, cancelled) => {
+      const drag = view.drag;
+      if (!drag || drag.id !== event.pointerId) return;
+      view.drag = null;
+      if (!drag.active) return;
+      view.swiped = true;
+      if (cancelled || range.disabled) {
+        if (!view.sending) view.preview = null;
+        showState(view);
+        return;
+      }
+      return setBrightness(view, position(event));
+    };
+    toggle.addEventListener("pointerdown", (event) => {
+      view.swiped = false;
+      if (range.disabled || (event.pointerType === "mouse" && event.button !== 0)) return;
+      view.drag = { id: event.pointerId, x: event.clientX, y: event.clientY, active: false };
+    });
+    toggle.addEventListener("pointermove", (event) => {
+      const drag = view.drag;
+      if (!drag || drag.id !== event.pointerId) return;
+      if (!drag.active) {
+        const across = Math.abs(event.clientX - drag.x);
+        if (across < 8 || across <= Math.abs(event.clientY - drag.y)) return;
+        drag.active = true;
+        toggle.setPointerCapture(event.pointerId);
+      }
+      view.preview = position(event);
+      showState(view);
+    });
+    toggle.addEventListener("pointerup", (event) => endDrag(event, false));
+    toggle.addEventListener("pointercancel", (event) => endDrag(event, true));
+
+    tile.append(view.fill, toggle, range);
+    showState(view);
+    return view;
   };
   const load = () => {
     message.textContent = "Loading Homey…";
@@ -251,18 +329,8 @@
       const devices = new Map(data.devices.map((device) => [device.id, device]));
       for (const [id, view] of deviceViews) {
         const latest = devices.get(id);
-        if (!latest) {
-          view.status.textContent = "";
-          view.state.textContent = "State unavailable";
-          if (view.onoff) view.onoff.disabled = true;
-          if (view.dim) {
-            view.dim.disabled = true;
-            view.brightness.textContent = "Unavailable";
-          }
-          continue;
-        }
-        view.device.values = latest.values;
-        view.status.textContent = latest.available ? "" : " Unavailable";
+        view.device.values = latest ? latest.values : {};
+        view.device.available = latest ? latest.available : false;
         showState(view);
       }
       if (pollFailed) message.textContent = "";
