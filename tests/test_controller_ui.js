@@ -6,7 +6,7 @@ const vm = require("node:vm");
 const source = fs.readFileSync("static/controller.js", "utf8");
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
-function harness({ oldTemplate = false, blocks = [], forecast = [] } = {}) {
+function harness({ oldTemplate = false, blocks = [], forecast = [], station = {} } = {}) {
   class Element {
     constructor() {
       this.dataset = {};
@@ -70,7 +70,7 @@ function harness({ oldTemplate = false, blocks = [], forecast = [] } = {}) {
       ] }] } } :
       path.endsWith("/layout") ? (options.method === "PUT" ? JSON.parse(options.body) :
         { version: 1, blocks: structuredClone(blocks) }) :
-      path.endsWith("/weather") ? { station: {}, forecast } : {};
+      path.endsWith("/weather") ? { station, forecast } : {};
     return { ok: true, json: async () => data };
   };
   vm.runInNewContext(source, {
@@ -86,6 +86,19 @@ function harness({ oldTemplate = false, blocks = [], forecast = [] } = {}) {
     setCommandError: (value) => { commandError = value; },
   };
 }
+
+test("current conditions pictogram follows the station description", async () => {
+  for (const [weatherdescription, symbol] of [
+    ["Zwaar bewolkt", "☁"],
+    ["Mix van opklaringen en middelbare of lage bewolking", "🌤"],
+    ["Half bewolkt", "🌤"],
+  ]) {
+    const ui = harness({ station: { weatherdescription } });
+    await flush();
+    assert.equal(ui.get("#weather-symbol").textContent, symbol);
+    assert.equal(ui.get("#weather-symbol")["aria-label"], weatherdescription);
+  }
+});
 
 test("forecast uses provider descriptions for distinct accessible pictograms and unknown conditions", async () => {
   const ui = harness({ forecast: [

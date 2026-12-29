@@ -224,8 +224,8 @@
     if (/regen|buien|bui\b/.test(text)) return ["🌧", description];
     if (/mist|nevel/.test(text)) return ["🌫", description];
     if (/onbewolkt/.test(text)) return ["☀", description];
-    if (/bewolkt|wolken/.test(text)) {
-      return [/zon|opklaring/.test(text) ? "🌤" : "☁", description];
+    if (/bewolkt|bewolking|wolken/.test(text)) {
+      return [/zon|opklaring|half|licht|afwisselend/.test(text) ? "🌤" : "☁", description];
     }
     if (/zonnig|zonovergoten|helder/.test(text)) return ["☀", description];
     return ["?", `Conditions unknown: ${description}`];
@@ -239,6 +239,12 @@
         typeof temperature === "number" ? `${Math.round(temperature)}°` : "—°";
       document.querySelector("#weather-description").textContent =
         station.weatherdescription || station.icon || "Local conditions";
+      const current = document.querySelector("#weather-symbol");
+      if (current) {
+        const [symbol, description] = forecastSymbol(station.weatherdescription);
+        current.textContent = symbol;
+        current.setAttribute("aria-label", description);
+      }
       document.querySelector("#weather-station").textContent =
         `${station.stationname || "Nearest station"} · Buienradar`;
       const forecast = document.querySelector("#forecast");

@@ -76,7 +76,7 @@ button:disabled { opacity: .6; cursor: default; }
   pointer-events: none;
 }
 .weather-main { position: relative; z-index: 1; display: flex; align-items: center; gap: 14px; margin-top: 24px; }
-.weather-symbol { flex: none; width: 53px; height: 53px; filter: drop-shadow(0 4px 14px #62d7ff45); }
+.weather-symbol { flex: none; min-width: 53px; font-size: 48px; line-height: 1.1; text-align: center; filter: drop-shadow(0 4px 14px #62d7ff45); }
 .temperature { font-size: 60px; font-weight: 350; line-height: .95; letter-spacing: -4px; }
 .weather-description { max-width: 160px; padding-left: 14px; border-left: 1px solid #bfe7f43d; color: #f1faff; font-size: 14px; font-weight: 600; }
 .weather-card > .muted { position: relative; z-index: 1; margin: 12px 0 18px; }
