@@ -3,7 +3,9 @@ import threading
 import unittest
 from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 from unittest.mock import patch
+import psycopg
 import requests
 
 from controller import (
@@ -14,6 +16,7 @@ from controller import (
     NewsClient,
     VolumioClient,
     WasteClient,
+    system_health,
     validate_layout,
 )
 
@@ -56,6 +59,44 @@ class FakeHTTP:
 
 
 class ControllerClientTests(unittest.TestCase):
+    def test_system_health_reports_measurements_and_isolates_database_failure(self):
+        class Repository:
+            def controller_database_metrics(self):
+                return {"size_bytes": 2048, "version": "16.2", "estimated_rows": 42}
+
+        def read(path):
+            return "41500" if str(path).endswith("/temp") else "90061.0 0"
+
+        with patch("pathlib.Path.read_text", read), \
+             patch("controller.shutil.disk_usage", return_value=SimpleNamespace(total=100, free=25)), \
+             patch("controller.os.getloadavg", return_value=(0.5, 1.0, 1.5)), \
+             patch("controller.version", return_value="1.2.3"):
+            result = system_health(Repository())
+            self.assertEqual(result["temperature_c"], 41.5)
+            self.assertEqual(result["disk"]["used_percent"], 75)
+            self.assertEqual(result["uptime_seconds"], 90061)
+            self.assertEqual(result["load_average"], [0.5, 1.0, 1.5])
+            self.assertEqual(result["version"], "1.2.3")
+            self.assertEqual(result["database"]["estimated_rows"], 42)
+
+            with patch.object(Repository, "controller_database_metrics", side_effect=psycopg.OperationalError("private")):
+                with self.assertLogs("controller", level="ERROR") as logs:
+                    failed = system_health(Repository())
+            self.assertIsNone(failed["database"])
+            self.assertEqual(failed["temperature_c"], 41.5)
+            self.assertNotIn("private", " ".join(logs.output))
+
+        with patch("pathlib.Path.read_text", side_effect=OSError), \
+             patch("controller.shutil.disk_usage", side_effect=OSError), \
+             patch("controller.os.getloadavg", side_effect=OSError), \
+             patch("controller.version", return_value="1.2.3"):
+            unavailable = system_health(None)
+        self.assertIsNone(unavailable["temperature_c"])
+        self.assertIsNone(unavailable["disk"])
+        self.assertIsNone(unavailable["uptime_seconds"])
+        self.assertIsNone(unavailable["load_average"])
+        self.assertIsNone(unavailable["database"])
+
     def test_layout_validation_rejects_duplicate_and_unknown_blocks(self):
         self.assertEqual(validate_layout(DEFAULT_LAYOUT), DEFAULT_LAYOUT)
         with self.assertRaises(InvalidIntegrationInput):

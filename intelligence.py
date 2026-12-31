@@ -369,6 +369,21 @@ class PostgresRepository:
             ).fetchone()
         return row[0] if row else None
 
+    def controller_database_metrics(self) -> dict[str, Any]:
+        with self._connect(self.dsn) as connection:
+            row = connection.execute(
+                """
+                SELECT pg_database_size(current_database()),
+                       current_setting('server_version'),
+                       (SELECT COALESCE(SUM(n_live_tup), 0)
+                        FROM pg_stat_user_tables
+                        WHERE schemaname = current_schema()
+                          AND relname IN ('homey_observer_current', 'homey_observer_history',
+                                          'homey_observer_events'))
+                """
+            ).fetchone()
+        return {"size_bytes": row[0], "version": row[1], "estimated_rows": int(row[2])}
+
     def save_controller_layout(self, layout: dict[str, Any]) -> None:
         with self._connect(self.dsn) as connection:
             connection.execute(

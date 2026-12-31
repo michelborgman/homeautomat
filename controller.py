@@ -4,15 +4,21 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import logging
+import os
 import re
+import shutil
 import socket
 import time
 from datetime import date, datetime
 from email.utils import parsedate_to_datetime
+from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree
 from zoneinfo import ZoneInfo
 
+import psycopg
 import requests
 
 
@@ -28,6 +34,50 @@ _BLOCK_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 _PLAYER_COMMANDS = {"play", "pause", "toggle", "stop", "prev", "next"}
 _PLAYABLE_TYPES = {"song", "song-with-favourites", "track", "playlist", "album", "folder", "folder-with-favourites"}
 _PLAYABLE_SERVICES = {"spop": "spotify:", "qobuz": "qobuz://"}
+LOGGER = logging.getLogger(__name__)
+
+
+def system_health(repository):
+    """Return local host measurements and aggregate database statistics."""
+    try:
+        temperature = int(Path("/sys/class/thermal/thermal_zone0/temp").read_text().strip()) / 1000
+    except (OSError, ValueError):
+        temperature = None
+    try:
+        disk = shutil.disk_usage("/")
+        disk_data = {"total_bytes": disk.total, "free_bytes": disk.free,
+                     "used_percent": round((disk.total - disk.free) / disk.total * 100, 1)}
+    except (OSError, ZeroDivisionError):
+        disk_data = None
+    try:
+        load = list(os.getloadavg())
+    except (OSError, AttributeError):
+        load = None
+    try:
+        uptime = float(Path("/proc/uptime").read_text().split()[0])
+    except (OSError, ValueError, IndexError):
+        uptime = None
+    try:
+        app_version = version("homey-readonly-dashboard")
+    except PackageNotFoundError:
+        app_version = None
+    except OSError as exc:
+        LOGGER.warning("Controller package version is unavailable (%s).", type(exc).__name__)
+        app_version = None
+    database = None
+    if repository is not None:
+        try:
+            database = repository.controller_database_metrics()
+        except psycopg.Error as exc:
+            LOGGER.error("Controller database metrics failed (%s).", type(exc).__name__)
+    return {
+        "temperature_c": temperature,
+        "disk": disk_data,
+        "load_average": load,
+        "uptime_seconds": uptime,
+        "version": app_version,
+        "database": database,
+    }
 
 
 class IntegrationUnavailable(Exception):

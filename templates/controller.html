@@ -9,11 +9,12 @@
     <script src="{{ url_for('static', filename='controller.js') }}" defer></script>
     <script src="{{ url_for('static', filename='homey-control.js') }}" defer></script>
     <script src="{{ url_for('static', filename='calendar.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='health.js') }}" defer></script>
   </head>
   <body data-csrf="{{ csrf_token }}" data-volumio="{{ 'true' if volumio_configured else 'false' }}" data-volumio-invalid="{{ 'true' if volumio_invalid else 'false' }}" data-layout='{{ layout|tojson }}'>
     <main class="shell">
       <header class="topbar">
-        <a class="brand" href="{{ url_for('dashboard') }}" aria-label="Home dashboard">
+        <a class="brand" href="{{ url_for('controller_dashboard') }}" aria-label="Home dashboard">
           <span class="brand-mark" aria-hidden="true">⌂</span><span>home<span class="brand-light">base</span></span>
         </a>
         <div class="top-actions">
@@ -25,6 +26,12 @@
       {% if warning %}<p class="notice" role="alert">{{ warning }}</p>{% endif %}
       <p class="notice hidden" id="app-error" role="alert"></p>
 
+      <button class="health-summary" id="health-open" type="button" aria-haspopup="dialog" aria-controls="health-dialog">
+        <span class="health-title">SYSTEM <span aria-hidden="true">↗</span></span>
+        <span>CPU <strong id="health-temperature">—</strong></span>
+        <span>Disk <strong id="health-disk">—</strong></span>
+        <span>DB <strong id="health-db">Checking</strong></span>
+      </button>
       <section class="layout" id="layout" aria-label="Home dashboard">
         <article class="card weather-card" data-widget="weather">
           <div class="card-head"><span class="kicker">OUTSIDE TODAY</span><span class="source-label">Buienradar</span></div>
@@ -84,9 +91,26 @@
           <div class="card-head"><span class="kicker">A CLOSER LOOK</span><span class="card-icon chart-icon">↗</span></div>
           <h2>Patterns over time</h2>
           <p class="muted">Your existing observer and read-only device view stay independent of this controller.</p>
-          <a class="subtle-link" href="/">Open the read-only Homey dashboard <span>↗</span></a>
+          <a class="subtle-link" href="{{ url_for('dashboard') }}">Open the read-only Homey dashboard <span>↗</span></a>
         </article>
       </section>
+
+      <dialog class="health-dialog" id="health-dialog" aria-labelledby="health-heading">
+        <div class="health-dialog-head"><div><p class="kicker">BEHIND THE SCENES</p><h2 id="health-heading">System health</h2></div><button id="health-close" type="button" aria-label="Close system health">×</button></div>
+        <p class="muted" id="health-status" role="status">Loading system health…</p>
+        <dl class="health-details">
+          <div><dt>CPU temperature</dt><dd id="detail-temperature">—</dd></div>
+          <div><dt>Root disk used</dt><dd id="detail-disk">—</dd></div>
+          <div><dt>Root disk free</dt><dd id="detail-free">—</dd></div>
+          <div><dt>Host load (1 / 5 / 15 min)</dt><dd id="detail-load">—</dd></div>
+          <div><dt>Host uptime</dt><dd id="detail-uptime">—</dd></div>
+          <div><dt>Database</dt><dd id="detail-db">—</dd></div>
+          <div><dt>Database size</dt><dd id="detail-db-size">—</dd></div>
+          <div><dt>Observer rows (estimated)</dt><dd id="detail-db-rows">—</dd></div>
+          <div><dt>PostgreSQL version</dt><dd id="detail-db-version">—</dd></div>
+          <div><dt>Controller version</dt><dd id="detail-version">—</dd></div>
+        </dl>
+      </dialog>
 
       <section class="edit-panel hidden" id="edit-panel" aria-label="Layout editor">
         <div class="edit-heading"><div><p class="eyebrow">MAKE IT YOURS</p><h2>Arrange your home</h2></div><button class="save-button" id="save-layout" type="button">Save layout</button></div>

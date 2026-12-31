@@ -35,6 +35,7 @@ from controller import (
     NewsClient,
     WasteClient,
     VolumioClient,
+    system_health,
     validate_layout,
 )
 from homey_control import register_homey_control
@@ -901,7 +902,7 @@ def create_app(config: dict | None = None) -> Flask:
         while not stop.wait(24 * 60 * 60):
             prune_history_once()
 
-    @app.get("/")
+    @app.get("/observer")
     def dashboard():
         auth_id, record = get_auth_record()
         if record is None:
@@ -1135,7 +1136,7 @@ def create_app(config: dict | None = None) -> Flask:
                 else "awaiting_events"
             )
             app.extensions["homey_collector_status"]["last_error"] = None
-        return redirect(url_for("dashboard"))
+        return redirect(url_for("controller_dashboard") if record.selected_homey_id else url_for("dashboard"))
 
     @app.post("/homey/select")
     def select_homey():
@@ -1229,6 +1230,7 @@ def create_app(config: dict | None = None) -> Flask:
     register_google_calendar(app, get_auth_record, controller_csrf_valid)
 
     @app.get("/controller")
+    @app.get("/")
     def controller_dashboard():
         _auth_id, record = get_auth_record()
         if record is None:
@@ -1254,6 +1256,13 @@ def create_app(config: dict | None = None) -> Flask:
             volumio_configured=app.extensions["volumio_client"] is not None,
             volumio_invalid=app.extensions["volumio_client_error"] is not None,
         )
+
+    @app.get("/api/v1/controller/health")
+    def controller_health():
+        _auth_id, record = get_auth_record()
+        if record is None:
+            return api_denied()
+        return jsonify(system_health(controller_repository()))
 
     @app.get("/api/v1/controller/layout")
     def controller_get_layout():

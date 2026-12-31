@@ -62,6 +62,18 @@ button:disabled { opacity: .6; cursor: default; }
 .news-list time { flex: none; min-width: 38px; color: #9ce5f4; font-size: 11px; font-variant-numeric: tabular-nums; }
 .news-list a { display: flex; flex: 1; align-items: center; min-width: 0; min-height: 44px; padding: 7px 0; color: var(--ink); font-size: 14px; font-weight: 600; line-height: 1.35; text-decoration: none; overflow-wrap: anywhere; }
 .news-card > .muted:empty { display: none; }
+.health-summary { max-width: 100%; margin: 0 0 14px; padding: 10px 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 20px; border: 1px solid var(--line); border-radius: 12px; background: #152938; color: var(--muted); text-align: left; font-size: 12px; }
+.health-summary strong { color: var(--ink); font-variant-numeric: tabular-nums; }
+.health-title { color: var(--cyan); font-size: 11px; font-weight: 700; letter-spacing: .12em; }
+.health-dialog { width: min(94vw, 520px); max-height: 85vh; padding: 24px; border: 1px solid #6dd1eb66; border-radius: 18px; background: #142735; color: var(--ink); }
+.health-dialog::backdrop { background: #000a; }
+.health-dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; }
+.health-dialog-head h2 { margin: 4px 0; }
+.health-dialog-head button { min-width: 44px; min-height: 44px; border: 1px solid var(--line); border-radius: 10px; background: #263f50; color: var(--ink); font-size: 24px; }
+.health-details { margin: 16px 0 0; }
+.health-details div { display: flex; justify-content: space-between; gap: 16px; padding: 9px 0; border-top: 1px solid var(--line); }
+.health-details dt { color: var(--muted); }
+.health-details dd { margin: 0; text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .card {
   position: relative;
   min-width: 0;

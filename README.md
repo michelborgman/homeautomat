@@ -91,7 +91,7 @@ in again; this does not remove the Homey app or its outbox.
 
 ## Household controller dashboard
 
-The separate `/controller` page is a touch-first home overview. It includes a
+The home page (`/`, also available at `/controller`) is a touch-first home overview. It includes a
 shared, editable card layout stored in PostgreSQL, a read-only Buienradar
 weather card, and Volumio status, browsing, and explicit playback buttons. Its
 dark, responsive presentation adapts to tablet and smaller screens.
@@ -116,8 +116,17 @@ The News block shows ten front-page headlines from the public de Volkskrant
 RSS feed, fetched by the server and cached for five minutes. No Volkskrant
 account or password is used or stored; a headline opens on volkskrant.nl, where
 your own browser sign-in applies.
-The existing `/` device view, observer API,
+The read-only device view remains available at `/observer`; the observer API
 and Grafana dashboard are unchanged.
+
+The compact system health button shows CPU temperature, root filesystem usage,
+and database availability. Open it for host load and uptime, disk free space,
+PostgreSQL size and estimated observer row count, and the installed controller
+version. Measurements are taken on the machine running the controller (not
+necessarily the database host); unavailable readings are shown explicitly.
+The version is the installed Python package version. Database row counts are
+PostgreSQL estimates, not exact counts. Metrics require a signed-in browser
+session and refresh every minute while the page is visible.
 
 Apply the updated `schema.sql` before using the shared layout. This adds the
 app-owned `home_controller_layout` singleton row; every browser viewing this
