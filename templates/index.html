@@ -18,6 +18,7 @@
   <body>
     <header>
       <h1>Homey devices</h1>
+      <a href="{{ url_for('controller_dashboard') }}">Home</a>
       {% if authenticated %}
         <form action="{{ url_for('logout') }}" method="post">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

@@ -291,6 +291,42 @@ class HomeyDashboardTests(unittest.TestCase):
             base_url="https://dashboard.example",
         )
 
+    def test_controller_is_home_and_observer_remains_accessible(self):
+        response = self.client.get("/", base_url="https://dashboard.example")
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.location, "/login")
+        observer = self.client.get("/observer", base_url="https://dashboard.example")
+        self.assertIn(b"Sign in with Homey", observer.data)
+        _login, state = self.begin_login()
+        callback = self.complete_login(state)
+        self.assertEqual(callback.location, "/")
+        for path in ("/", "/controller"):
+            page = self.client.get(path, base_url="https://dashboard.example")
+            self.assertEqual(page.status_code, 200)
+            self.assertIn(b'id="health-open"', page.data)
+            self.assertIn(b'href="/observer"', page.data)
+        self.assertIn(b"Homey devices", self.client.get("/observer", base_url="https://dashboard.example").data)
+
+    def test_health_requires_session_and_survives_database_failure(self):
+        endpoint = "/api/v1/controller/health"
+        self.assertEqual(self.client.get(endpoint, base_url="https://dashboard.example").status_code, 401)
+        _login, state = self.begin_login()
+        self.complete_login(state)
+
+        class BrokenRepository:
+            def controller_database_metrics(self):
+                import psycopg
+                raise psycopg.OperationalError("private database detail")
+
+        self.app.extensions["homey_repository"] = BrokenRepository()
+        with self.assertLogs("controller", level="ERROR"):
+            response = self.client.get(endpoint, base_url="https://dashboard.example")
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(response.get_json()["database"])
+        self.assertIn("temperature_c", response.get_json())
+        self.assertNotIn(b"private", response.data)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+
     def test_play_browsed_music_requires_auth_and_csrf(self):
         body = {"location": "spotify/mytracks", "uri": "spotify:track:1", "service": "spop", "type": "song"}
         endpoint = "/api/v1/controller/volumio/play"
@@ -447,7 +483,8 @@ class HomeyDashboardTests(unittest.TestCase):
 
         callback = self.complete_login(state)
         self.assertEqual(callback.status_code, 302)
-        dashboard = self.client.get(callback.location, base_url="https://dashboard.example")
+        self.assertEqual(callback.location, "/")
+        dashboard = self.client.get("/observer", base_url="https://dashboard.example")
         self.assertEqual(dashboard.status_code, 200)
         self.assertIn(b"Kitchen &lt;Homey&gt;", dashboard.data)
         self.assertIn(b"&lt;script&gt;alert(1)&lt;/script&gt;", dashboard.data)
@@ -592,7 +629,7 @@ class HomeyDashboardTests(unittest.TestCase):
         self.assertEqual(record.tokens.refresh_token, "refresh-rotated-1")
 
         record.tokens.expires_at = 0
-        dashboard = self.client.get(callback.location, base_url="https://dashboard.example")
+        dashboard = self.client.get("/observer", base_url="https://dashboard.example")
         self.assertEqual(dashboard.status_code, 200)
         refresh_requests = self.fake.records(method="POST", path="/oauth2/token")
         self.assertEqual(len(refresh_requests), 3)
@@ -672,7 +709,7 @@ class HomeyDashboardTests(unittest.TestCase):
         self.fake.homeys[0]["localUrlSecure"] = "http://127.0.0.1:1"
         _login, state = self.begin_login()
         callback = self.complete_login(state)
-        dashboard = self.client.get(callback.location, base_url="https://dashboard.example")
+        dashboard = self.client.get("/observer", base_url="https://dashboard.example")
         self.assertIn(b"No remote fallback was attempted", dashboard.data)
         self.assertNotIn(b"remote.example.invalid", dashboard.data)
         self.assertEqual(self.fake.records(path="/api/manager/devices/device"), [])
@@ -681,7 +718,7 @@ class HomeyDashboardTests(unittest.TestCase):
         self.fake.status_overrides["/api/manager/devices/device"] = 403
         _login, state = self.begin_login()
         callback = self.complete_login(state)
-        dashboard = self.client.get(callback.location, base_url="https://dashboard.example")
+        dashboard = self.client.get("/observer", base_url="https://dashboard.example")
         self.assertEqual(dashboard.status_code, 403)
         self.assertIn(b"homey.device.readonly", dashboard.data)
         self.assertNotIn(b"private provider detail", dashboard.data)
@@ -690,7 +727,7 @@ class HomeyDashboardTests(unittest.TestCase):
         self.fake.status_overrides["/api/manager/devices/device"] = 401
         _login, state = self.begin_login()
         callback = self.complete_login(state)
-        dashboard = self.client.get(callback.location, base_url="https://dashboard.example")
+        dashboard = self.client.get("/observer", base_url="https://dashboard.example")
         self.assertEqual(dashboard.status_code, 502)
         self.assertIn(b"Homey rejected its local session", dashboard.data)
         self.assertEqual(len(self.fake.records(method="POST", path="/api/manager/users/login")), 2)
@@ -1105,6 +1142,12 @@ class PostgresObserverTests(unittest.TestCase):
             retention_days=90,
             received_at=at,
         )
+
+    def test_controller_database_metrics_read_real_database(self):
+        metrics = self.repository.controller_database_metrics()
+        self.assertGreater(metrics["size_bytes"], 0)
+        self.assertTrue(metrics["version"])
+        self.assertGreaterEqual(metrics["estimated_rows"], 0)
 
     def test_ordered_events_replay_removal_return_and_reconciliation_gap(self):
         import psycopg
