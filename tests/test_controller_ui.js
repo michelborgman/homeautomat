@@ -6,7 +6,7 @@ const vm = require("node:vm");
 const source = fs.readFileSync("static/controller.js", "utf8");
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
-function harness({ oldTemplate = false, blocks = [], forecast = [], station = {} } = {}) {
+function harness({ oldTemplate = false, blocks = [], forecast = [], station = {}, now } = {}) {
   class Element {
     constructor() {
       this.dataset = {};
@@ -52,6 +52,10 @@ function harness({ oldTemplate = false, blocks = [], forecast = [], station = {}
   let state = { title: "First track", artist: "Artist", status: "play" };
   let stateRequest = null;
   let commandError = false;
+  let currentTime = now;
+  class ClockDate extends Date {
+    constructor(...args) { super(...(args.length ? args : [currentTime])); }
+  }
   const document = {
     body,
     hidden: false,
@@ -74,7 +78,7 @@ function harness({ oldTemplate = false, blocks = [], forecast = [], station = {}
     return { ok: true, json: async () => data };
   };
   vm.runInNewContext(source, {
-    document, fetch, Intl, Date,
+    document, fetch, Intl, Date: now === undefined ? Date : ClockDate,
     window: { innerHeight: 600, scrollBy() {}, requestAnimationFrame: () => 1, cancelAnimationFrame() {} },
     setInterval: (callback, delay) => intervals.push({ callback, delay }),
     setTimeout: (callback, delay) => timeouts.push({ callback, delay }),
@@ -84,8 +88,25 @@ function harness({ oldTemplate = false, blocks = [], forecast = [], station = {}
     setState: (value) => { state = value; },
     setStateRequest: (value) => { stateRequest = value; },
     setCommandError: (value) => { commandError = value; },
+    setTime: (value) => { currentTime = value; },
   };
 }
+
+test("header clock follows local time and updates the date across midnight", () => {
+  const before = new Date(2026, 11, 31, 23, 59, 59);
+  const after = new Date(2027, 0, 1, 0, 0, 1);
+  const ui = harness({ now: before.getTime() });
+  assert.equal(ui.get("#clock-time").textContent, "23:59");
+  assert.equal(ui.get("#clock-time").datetime, before.toISOString());
+  const previousDate = ui.get("#today-label").textContent;
+  ui.setTime(after.getTime());
+  ui.intervals.find(({ delay }) => delay === 1000).callback();
+  assert.equal(ui.get("#clock-time").textContent, "00:00");
+  assert.equal(ui.get("#clock-time").datetime, after.toISOString());
+  assert.notEqual(ui.get("#today-label").textContent, previousDate);
+  assert.equal(ui.get("#today-label").textContent,
+    new Intl.DateTimeFormat(undefined, { weekday: "long", month: "long", day: "numeric" }).format(after));
+});
 
 test("current conditions pictogram follows the station description", async () => {
   for (const [weatherdescription, symbol] of [
@@ -180,6 +201,20 @@ test("a block can switch between half and full width", async () => {
   await ui.get("#save-layout").listeners.click();
   const save = ui.calls.find((call) => call.path.endsWith("/layout") && call.options.method === "PUT");
   assert.equal(JSON.parse(save.options.body).blocks[0].size, "large");
+});
+
+test("energy prices can be added as a full-width block", async () => {
+  const ui = harness();
+  await flush();
+  const open = ui.get("#edit-toggle");
+  open.listeners.click({ currentTarget: open });
+  ui.get("#add-block").value = "energy";
+  ui.get("#add-block-button").listeners.click();
+  assert.equal(ui.get("#layout-editor").children[0].children[1].textContent, "Energy prices");
+  assert.equal(ui.get("#layout-editor").children[0].children[2].textContent, "Full width");
+  await ui.get("#save-layout").listeners.click();
+  const save = ui.calls.find((call) => call.path.endsWith("/layout") && call.options.method === "PUT");
+  assert.equal(JSON.parse(save.options.body).blocks[0].type, "energy");
 });
 
 test("music tracks external changes and refreshes after commands without resetting browse", async () => {

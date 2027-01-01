@@ -5,6 +5,7 @@
     weather: "Weather",
     news: "News",
     waste: "Waste collection",
+    energy: "Energy prices",
     calendar: "Calendar",
     homey: "Homey",
     volumio: "Music",
@@ -227,7 +228,7 @@
     const type = selector.value;
     if (!editing || saving || drag || !layout || !type || layout.blocks.some((block) => block.type === type) || layout.blocks.length >= 12) return;
     const id = `${type}-${Date.now().toString(36)}`;
-    layout.blocks.push({ id, type, size: type === "calendar" || type === "homey" ? "large" : "medium" });
+    layout.blocks.push({ id, type, size: ["calendar", "homey", "energy"].includes(type) ? "large" : "medium" });
     selector.value = "";
     applyLayout(layout);
   });
@@ -493,15 +494,21 @@
     document.addEventListener("visibilitychange", refreshMusic);
   }
 
-  const updateDate = () => {
+  const timeFormat = new Intl.DateTimeFormat(undefined, {
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  });
+  const dateFormat = new Intl.DateTimeFormat(undefined, {
+    weekday: "long", month: "long", day: "numeric",
+  });
+  const updateClock = () => {
     const now = new Date();
-    document.querySelector("#today-label").textContent = new Intl.DateTimeFormat(undefined, {
-      weekday: "long", month: "long", day: "numeric",
-    }).format(now);
-    const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-    setTimeout(updateDate, tomorrow - now + 100);
+    const clock = document.querySelector("#clock-time");
+    clock.textContent = timeFormat.format(now);
+    clock.setAttribute("datetime", now.toISOString());
+    document.querySelector("#today-label").textContent = dateFormat.format(now);
   };
-  updateDate();
+  updateClock();
+  setInterval(updateClock, 1000);
   initializeLayout();
   describeWeather();
   loadMusic();

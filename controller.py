@@ -5,12 +5,13 @@ from __future__ import annotations
 import ipaddress
 import json
 import logging
+import math
 import os
 import re
 import shutil
 import socket
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
@@ -27,8 +28,10 @@ NEWS_URL = "https://www.volkskrant.nl/voorpagina/rss.xml"
 NEWS_MAX_BYTES = 1_000_000
 WASTE_URL = "https://www.rova.nl/api/waste-calendar/upcoming"
 WASTE_MAX_BYTES = 100_000
+ENERGY_URL = "https://api.anwb.nl/energy/energy-services/v3/tarieven"
+ENERGY_MAX_BYTES = 100_000
 _WASTE_TYPES = {"PMD": "pmd", "GFT": "gft", "PAP": "paper"}
-BLOCK_TYPES = {"weather", "news", "waste", "calendar", "homey", "volumio", "grafana"}
+BLOCK_TYPES = {"weather", "news", "waste", "calendar", "homey", "volumio", "grafana", "energy"}
 BLOCK_SIZES = {"small", "medium", "large", "wide"}
 _BLOCK_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 _PLAYER_COMMANDS = {"play", "pause", "toggle", "stop", "prev", "next"}
@@ -124,6 +127,7 @@ DEFAULT_LAYOUT = {
         {"id": "news", "type": "news", "size": "medium"},
         {"id": "waste", "type": "waste", "size": "small"},
         {"id": "calendar", "type": "calendar", "size": "large"},
+        {"id": "energy", "type": "energy", "size": "large"},
         {"id": "homey", "type": "homey", "size": "wide"},
         {"id": "music", "type": "volumio", "size": "large"},
     ],
@@ -149,6 +153,79 @@ def _download_limited(http, url, *, timeout, max_bytes, label, params=None):
     except requests.RequestException:
         raise IntegrationUnavailable(f"{label} service is unavailable.") from None
     return bytes(content)
+
+
+class EnergyClient:
+    """Public ANWB all-in hourly electricity and gas prices in euro cents."""
+
+    def __init__(self, *, timeout=6.0, http=None, clock=time.monotonic, now=None):
+        self.timeout = timeout
+        self.http = http or requests.Session()
+        self.http.trust_env = False
+        self.clock = clock
+        self.now = now or (lambda: datetime.now(timezone.utc))
+        self._cached = {}
+
+    def prices(self):
+        start = self.now().astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
+        end = start + timedelta(hours=24)
+        params = {
+            "startDate": start.isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+            "endDate": end.isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+            "interval": "HOUR",
+        }
+        series, errors = {}, {}
+        for utility in ("electricity", "gas"):
+            cached = self._cached.get(utility)
+            if cached and cached[0] == start and self.clock() < cached[1]:
+                series[utility] = cached[2]
+                continue
+            try:
+                content = _download_limited(
+                    self.http, f"{ENERGY_URL}/{utility}", params=params, timeout=self.timeout,
+                    max_bytes=ENERGY_MAX_BYTES, label=f"ANWB {utility}",
+                )
+                series[utility] = self._parse(content, start, end)
+                self._cached[utility] = (start, self.clock() + 300, series[utility])
+            except IntegrationUnavailable as exc:
+                LOGGER.warning("ANWB %s prices unavailable: %s", utility, exc)
+                errors[utility] = "Price data is unavailable."
+                series[utility] = {}
+        hours = []
+        for offset in range(24):
+            instant = start + timedelta(hours=offset)
+            hours.append({
+                "start": instant.isoformat().replace("+00:00", "Z"),
+                "electricity": series["electricity"].get(instant),
+                "gas": series["gas"].get(instant),
+            })
+        return {"hours": hours, "errors": errors}
+
+    @staticmethod
+    def _parse(content, start, end):
+        try:
+            data = json.loads(content)
+            entries = data["data"]
+            if not isinstance(entries, list) or len(entries) > 200:
+                raise ValueError
+            result = {}
+            for entry in entries:
+                instant = datetime.fromisoformat(entry["date"])
+                value = entry["values"]["allInPrijs"]
+                if instant.utcoffset() is None or isinstance(value, bool) or not isinstance(value, (int, float)):
+                    raise ValueError
+                if not math.isfinite(value):
+                    raise ValueError
+                instant = instant.astimezone(timezone.utc)
+                if instant.minute or instant.second or instant.microsecond:
+                    raise ValueError
+                if start <= instant < end:
+                    if instant in result:
+                        raise ValueError
+                    result[instant] = value
+            return result
+        except (ValueError, TypeError, KeyError, OverflowError):
+            raise IntegrationUnavailable("ANWB returned invalid price data.") from None
 
 
 class WasteClient:

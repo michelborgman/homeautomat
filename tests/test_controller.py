@@ -1,16 +1,18 @@
 import json
 import threading
 import unittest
-from datetime import date
+from datetime import date, datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 import psycopg
 import requests
 
 from controller import (
     BuienradarClient,
     DEFAULT_LAYOUT,
+    EnergyClient,
     IntegrationUnavailable,
     InvalidIntegrationInput,
     NewsClient,
@@ -59,6 +61,123 @@ class FakeHTTP:
 
 
 class ControllerClientTests(unittest.TestCase):
+    def test_energy_prices_use_all_in_values_and_preserve_missing_hours(self):
+        class EnergyHTTP:
+            trust_env = True
+
+            def __init__(self):
+                self.calls = []
+
+            def get(self, url, **kwargs):
+                self.calls.append((url, kwargs))
+                entries = (
+                    [{"date": "2027-01-01T20:00:00+01:00",
+                      "values": {"marktprijs": 99, "allInPrijs": -2}},
+                     {"date": "2027-01-01T21:00:00+01:00",
+                      "values": {"allInPrijs": 17}}]
+                    if url.endswith("/electricity") else
+                    [{"date": "2027-01-01T20:00:00+01:00",
+                      "values": {"allInPrijs": 157}}]
+                )
+                return FakeFeed(json.dumps({"data": entries}).encode())
+
+        http = EnergyHTTP()
+        ticks = [0]
+        client = EnergyClient(http=http, clock=lambda: ticks[0],
+                              now=lambda: datetime(2027, 1, 1, 19, 24, tzinfo=timezone.utc))
+        data = client.prices()
+        self.assertEqual(len(data["hours"]), 24)
+        self.assertEqual(data["hours"][0],
+                         {"start": "2027-01-01T19:00:00Z", "electricity": -2, "gas": 157})
+        self.assertEqual(data["hours"][1]["electricity"], 17)
+        self.assertIsNone(data["hours"][1]["gas"])
+        self.assertEqual(data["errors"], {})
+        self.assertEqual(http.calls[0][1]["params"], {
+            "startDate": "2027-01-01T19:00:00.000Z",
+            "endDate": "2027-01-02T19:00:00.000Z", "interval": "HOUR",
+        })
+        self.assertFalse(http.calls[0][1]["allow_redirects"])
+        self.assertFalse(http.trust_env)
+        client.prices()
+        self.assertEqual(len(http.calls), 2)
+        ticks[0] = 301
+        client.prices()
+        self.assertEqual(len(http.calls), 4)
+
+    def test_energy_prices_distinguish_repeated_dst_hours_and_partial_failure(self):
+        class EnergyHTTP:
+            trust_env = True
+
+            def get(self, url, **kwargs):
+                if url.endswith("/gas"):
+                    return FakeFeed(b"bad json")
+                return FakeFeed(json.dumps({"data": [
+                    {"date": "2026-10-25T02:00:00+02:00", "values": {"allInPrijs": 10}},
+                    {"date": "2026-10-25T02:00:00+01:00", "values": {"allInPrijs": 20}},
+                ]}).encode())
+
+        client = EnergyClient(http=EnergyHTTP(),
+                              now=lambda: datetime(2026, 10, 25, 0, 30, tzinfo=timezone.utc))
+        with self.assertLogs("controller", level="WARNING"):
+            result = client.prices()
+        self.assertEqual([hour["electricity"] for hour in result["hours"][:2]], [10, 20])
+        self.assertEqual([hour["start"] for hour in result["hours"][:2]],
+                         ["2026-10-25T00:00:00Z", "2026-10-25T01:00:00Z"])
+        self.assertTrue(all(hour["gas"] is None for hour in result["hours"]))
+        self.assertIn("gas", result["errors"])
+
+    def test_energy_rejects_duplicate_and_invalid_values(self):
+        start = datetime(2027, 1, 1, tzinfo=timezone.utc)
+        end = datetime(2027, 1, 2, tzinfo=timezone.utc)
+        for entries in (
+            [{"date": "2027-01-01T00:00:00Z", "values": {"allInPrijs": True}}],
+            [{"date": "2027-01-01T00:00:00", "values": {"allInPrijs": 10}}],
+            [{"date": "2027-01-01T00:00:00Z", "values": {"allInPrijs": 10}}] * 2,
+            [{"date": "2027-01-01T00:00:00Z", "values": {"allInPrijs": float("nan")}}],
+        ):
+            with self.subTest(entries=entries), self.assertRaises(IntegrationUnavailable):
+                EnergyClient._parse(json.dumps({"data": entries}).encode(), start, end)
+
+    def test_energy_client_reads_real_http_and_reports_partial_failure(self):
+        requests_seen = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, _format, *args):
+                return
+
+            def do_GET(self):
+                parsed = urlsplit(self.path)
+                requests_seen.append((parsed.path, parse_qs(parsed.query)))
+                if parsed.path.endswith("/gas"):
+                    self.send_response(503)
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"data": [{
+                    "date": "2027-01-01T20:00:00+01:00",
+                    "values": {"allInPrijs": 24},
+                }]}).encode())
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            with patch("controller.ENERGY_URL", f"http://127.0.0.1:{server.server_port}"):
+                client = EnergyClient(now=lambda: datetime(2027, 1, 1, 19, 30, tzinfo=timezone.utc))
+                with self.assertLogs("controller", level="WARNING"):
+                    data = client.prices()
+        finally:
+            server.shutdown()
+            thread.join()
+            server.server_close()
+        self.assertEqual([path for path, _params in requests_seen], ["/electricity", "/gas"])
+        self.assertEqual(requests_seen[0][1]["startDate"], ["2027-01-01T19:00:00.000Z"])
+        self.assertEqual(requests_seen[0][1]["interval"], ["HOUR"])
+        self.assertEqual(data["hours"][0]["electricity"], 24)
+        self.assertIn("gas", data["errors"])
+
     def test_system_health_reports_measurements_and_isolates_database_failure(self):
         class Repository:
             def controller_database_metrics(self):

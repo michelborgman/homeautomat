@@ -303,7 +303,11 @@ class HomeyDashboardTests(unittest.TestCase):
         for path in ("/", "/controller"):
             page = self.client.get(path, base_url="https://dashboard.example")
             self.assertEqual(page.status_code, 200)
-            self.assertIn(b'id="health-open"', page.data)
+            header = page.data.split(b"</header>", 1)[0]
+            self.assertIn(b'id="health-open"', header)
+            self.assertIn(b'id="clock-time"', header)
+            self.assertIn(b'id="today-label"', header)
+            self.assertNotIn(b"homebase", header.lower())
             self.assertIn(b'href="/observer"', page.data)
         self.assertIn(b"Homey devices", self.client.get("/observer", base_url="https://dashboard.example").data)
 
@@ -326,6 +330,27 @@ class HomeyDashboardTests(unittest.TestCase):
         self.assertIn("temperature_c", response.get_json())
         self.assertNotIn(b"private", response.data)
         self.assertEqual(response.headers["Cache-Control"], "no-store")
+
+    def test_energy_endpoint_requires_session_and_reports_provider_failures(self):
+        endpoint = "/api/v1/controller/energy"
+        self.assertEqual(self.client.get(endpoint, base_url="https://dashboard.example").status_code, 401)
+        _login, state = self.begin_login()
+        self.complete_login(state)
+
+        class EnergyFixture:
+            errors = {"gas": "Price data is unavailable."}
+
+            def prices(self):
+                return {"hours": [{"electricity": 21, "gas": None}], "errors": self.errors}
+
+        energy = EnergyFixture()
+        self.app.extensions["energy_client"] = energy
+        response = self.client.get(endpoint, base_url="https://dashboard.example")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json["hours"][0]["electricity"], 21)
+        self.assertIn("gas", response.json["errors"])
+        energy.errors = {"gas": "Price data is unavailable.", "electricity": "Price data is unavailable."}
+        self.assertEqual(self.client.get(endpoint, base_url="https://dashboard.example").status_code, 503)
 
     def test_play_browsed_music_requires_auth_and_csrf(self):
         body = {"location": "spotify/mytracks", "uri": "spotify:track:1", "service": "spop", "type": "song"}

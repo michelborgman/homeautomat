@@ -30,6 +30,7 @@ from intelligence import (
 from controller import (
     BuienradarClient,
     DEFAULT_LAYOUT,
+    EnergyClient,
     IntegrationUnavailable,
     InvalidIntegrationInput,
     NewsClient,
@@ -631,6 +632,7 @@ def create_app(config: dict | None = None) -> Flask:
     app.extensions["news_client"] = NewsClient(
         timeout=app.config["HOMEY_HTTP_TIMEOUT"]
     )
+    app.extensions["energy_client"] = EnergyClient(timeout=app.config["HOMEY_HTTP_TIMEOUT"])
     app.extensions["waste_client"] = None
     app.extensions["waste_client_error"] = None
     if app.config["ROVA_POSTALCODE"] or app.config["ROVA_HOUSE_NUMBER"]:
@@ -1330,6 +1332,14 @@ def create_app(config: dict | None = None) -> Flask:
         except IntegrationUnavailable:
             return jsonify({"error": "news service unavailable"}), 503
         return jsonify(data)
+
+    @app.get("/api/v1/controller/energy")
+    def controller_energy():
+        _auth_id, record = get_auth_record()
+        if record is None:
+            return api_denied()
+        data = app.extensions["energy_client"].prices()
+        return jsonify(data), 503 if len(data["errors"]) == 2 else 200
 
     @app.get("/api/v1/controller/waste")
     def controller_waste():

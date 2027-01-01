@@ -10,28 +10,31 @@
     <script src="{{ url_for('static', filename='homey-control.js') }}" defer></script>
     <script src="{{ url_for('static', filename='calendar.js') }}" defer></script>
     <script src="{{ url_for('static', filename='health.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='energy.js') }}" defer></script>
   </head>
   <body data-csrf="{{ csrf_token }}" data-volumio="{{ 'true' if volumio_configured else 'false' }}" data-volumio-invalid="{{ 'true' if volumio_invalid else 'false' }}" data-layout='{{ layout|tojson }}'>
     <main class="shell">
       <header class="topbar">
-        <a class="brand" href="{{ url_for('controller_dashboard') }}" aria-label="Home dashboard">
-          <span class="brand-mark" aria-hidden="true">⌂</span><span>home<span class="brand-light">base</span></span>
-        </a>
+        <button class="health-summary" id="health-open" type="button" aria-haspopup="dialog" aria-controls="health-dialog">
+          <span class="health-title">SYSTEM HEALTH <span aria-hidden="true">↗</span></span>
+          <span class="health-readings">
+            <span class="health-reading"><span>CPU</span><strong id="health-temperature">—</strong></span>
+            <span class="health-reading"><span>DISK</span><strong id="health-disk">—</strong></span>
+            <span class="health-reading"><span>DB</span><strong id="health-db">Checking</strong></span>
+          </span>
+        </button>
+        <div class="header-clock">
+          <time id="clock-time">--:--</time>
+          <span id="today-label">Today</span>
+        </div>
         <div class="top-actions">
           <span class="live"><i></i> HOME · PRIVATE</span>
-          <div class="date-chip"><span class="sun" aria-hidden="true">☼</span><span id="today-label">Today, at home</span></div>
         </div>
       </header>
 
       {% if warning %}<p class="notice" role="alert">{{ warning }}</p>{% endif %}
       <p class="notice hidden" id="app-error" role="alert"></p>
 
-      <button class="health-summary" id="health-open" type="button" aria-haspopup="dialog" aria-controls="health-dialog">
-        <span class="health-title">SYSTEM <span aria-hidden="true">↗</span></span>
-        <span>CPU <strong id="health-temperature">—</strong></span>
-        <span>Disk <strong id="health-disk">—</strong></span>
-        <span>DB <strong id="health-db">Checking</strong></span>
-      </button>
       <section class="layout" id="layout" aria-label="Home dashboard">
         <article class="card weather-card" data-widget="weather">
           <div class="card-head"><span class="kicker">OUTSIDE TODAY</span><span class="source-label">Buienradar</span></div>
@@ -60,6 +63,27 @@
           <h2>Calendar</h2>
           <p class="muted">Google Calendar access is not connected yet. Add a read-only Google OAuth client to enable calendar and calendar selection.</p>
           <span class="setup-tag">READ-ONLY · SETUP REQUIRED</span>
+        </article>
+
+        <article class="card energy-card hidden" data-widget="energy">
+          <div class="card-head"><span class="kicker">ENERGY · NEXT 24 HOURS</span><span class="source-label">ANWB · all-in rates</span></div>
+          <h2>Power &amp; gas</h2>
+          <p class="muted" id="energy-status" role="status">Loading energy prices…</p>
+          <div class="energy-legend" aria-hidden="true">
+            <span><i class="energy-key electricity"></i>Electricity · ct/kWh</span>
+            <span><i class="energy-key gas"></i>Gas · ct/m³</span>
+            <span><i class="energy-key cheapest"></i>Four cheapest available hours per utility, including ties</span>
+          </div>
+          <div class="energy-scroll" tabindex="0" role="region" aria-label="Hourly energy price chart, scroll horizontally">
+            <svg id="energy-chart" viewBox="0 0 960 250" role="img" aria-labelledby="energy-chart-title energy-chart-desc"></svg>
+          </div>
+          <details class="energy-table-details">
+            <summary>View hourly prices</summary>
+            <table class="energy-table">
+              <thead><tr><th scope="col">Hour · Amsterdam</th><th scope="col">Electricity · ct/kWh</th><th scope="col">Gas · ct/m³</th></tr></thead>
+              <tbody id="energy-table-body"></tbody>
+            </table>
+          </details>
         </article>
 
         <article class="card homey-card" data-widget="homey">
@@ -117,7 +141,7 @@
         <p class="muted" id="layout-instructions">Drag a handle to reorder, or focus it and use the up and down arrow keys. Two half-width blocks in a row sit side by side. Save to share your arrangement with every browser.</p>
         <p class="muted" id="layout-status" role="status" aria-live="polite"></p>
         <div id="layout-editor" class="editor-list"></div>
-        <div class="add-row"><label for="add-block">Add a block</label><select id="add-block"><option value="">Choose a block…</option><option value="weather">Weather</option><option value="news">News</option><option value="waste">Waste collection</option><option value="calendar">Calendar</option><option value="homey">Homey</option><option value="volumio">Music</option><option value="grafana">Insights</option></select><button type="button" id="add-block-button">Add block</button></div>
+        <div class="add-row"><label for="add-block">Add a block</label><select id="add-block"><option value="">Choose a block…</option><option value="weather">Weather</option><option value="news">News</option><option value="waste">Waste collection</option><option value="calendar">Calendar</option><option value="energy">Energy prices</option><option value="homey">Homey</option><option value="volumio">Music</option><option value="grafana">Insights</option></select><button type="button" id="add-block-button">Add block</button></div>
       </section>
       <button class="edit-button edit-toggle" id="edit-toggle" type="button" aria-pressed="false" aria-controls="edit-panel">Edit layout</button>
       <footer><span>Made for the little moments at home.</span><a href="{{ url_for('dashboard') }}">Observer &amp; insights</a></footer>
