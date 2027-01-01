@@ -95,7 +95,7 @@ The home page (`/`, also available at `/controller`) is a touch-first home overv
 shared, editable card layout stored in PostgreSQL, a read-only Buienradar
 weather card, and Volumio status, browsing, and explicit playback buttons. Its
 dark, responsive presentation adapts to tablet and smaller screens.
-The layout supports Weather, News, Waste collection, Calendar, Homey, Music,
+The layout supports Weather, News, Waste collection, Calendar, Energy prices, Homey, Music,
 and Insights blocks.
 Use **Edit layout** below the blocks to drag handles (or use arrow keys on a
 focused handle), switch a block between half and full width, add or remove
@@ -106,6 +106,16 @@ stacked beside it. Screens narrower than 700 px show
 one column. A layout saved before these options keeps its stored sizes (small
 and medium are now half width) and does not gain the News or Waste collection
 block until you add it. It does not add movie suggestions.
+
+The Energy prices block compares the current hour and next 23 hours using ANWB's
+public electricity and gas `allInPrijs` feed, in euro cents per kWh and per m³.
+Its two axes use separate scales; the four lowest available hours for each
+utility are highlighted, including all ties. Missing unpublished prices and
+provider failures are shown explicitly. Times are in Europe/Amsterdam, including
+daylight-saving transitions. The server caches successful responses for five
+minutes. These are public ANWB prices, not account-specific invoices; contract
+conditions and fixed charges can differ. Existing saved layouts can add the
+block using **Edit layout**.
 
 The Waste collection block shows the next three ROVA collections and marks
 today's and tomorrow's. Set `ROVA_POSTALCODE` (for example `1234AB`),
@@ -119,8 +129,8 @@ your own browser sign-in applies.
 The read-only device view remains available at `/observer`; the observer API
 and Grafana dashboard are unchanged.
 
-The compact system health button shows CPU temperature, root filesystem usage,
-and database availability. Open it for host load and uptime, disk free space,
+The header shows local time and date alongside CPU temperature, root filesystem
+usage, and database availability. Tap the health readings for host load and uptime, disk free space,
 PostgreSQL size and estimated observer row count, and the installed controller
 version. Measurements are taken on the machine running the controller (not
 necessarily the database host); unavailable readings are shown explicitly.
