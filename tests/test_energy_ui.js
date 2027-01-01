@@ -64,6 +64,9 @@ test("plots two scales, negative prices, cutoff ties and repeated DST hours", as
   const ui = harness({ ok: true, json: async () => ({ hours: hours(), errors: {} }) });
   await flush();
   const nodes = ui.get("#energy-chart").children;
+  const description = nodes.find((node) => node.attributes.id === "energy-chart-desc");
+  assert.match(description.textContent, /first bar of each hour; gas uses the right axis and the second bar/);
+  assert.match(description.textContent, /Lighter bars indicate the four lowest published prices/);
   const bars = nodes.filter((node) => node.tag === "rect");
   assert.equal(bars.length, 48);
   assert.equal(bars.filter((bar) => bar.attributes.class === "energy-bar electricity cheapest").length, 4);

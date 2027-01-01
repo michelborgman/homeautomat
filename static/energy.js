@@ -53,7 +53,7 @@
     const children = [
       svg("title", { id: "energy-chart-title" }, "Hourly electricity and gas prices"),
       svg("desc", { id: "energy-chart-desc" },
-        "Current hour and the next 23 hours, Amsterdam time. Electricity uses the left axis and gas the right. Green bars indicate the four lowest published prices per utility, including ties. An hourly price table follows the chart."),
+        "Current hour and the next 23 hours, Amsterdam time. Electricity uses the left axis and the first bar of each hour; gas uses the right axis and the second bar. Lighter bars indicate the four lowest published prices per utility, including ties. An hourly price table follows the chart."),
       svg("text", { x: 2, y: 13, class: "energy-chart-label" }, "ct/kWh"),
       svg("text", { x: 958, y: 13, class: "energy-chart-label", "text-anchor": "end" }, "ct/m³"),
     ];
