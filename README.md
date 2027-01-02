@@ -127,6 +127,10 @@ The News block shows ten front-page headlines from the public de Volkskrant
 RSS feed, fetched by the server and cached for five minutes. No Volkskrant
 account or password is used or stored; a headline opens on volkskrant.nl, where
 your own browser sign-in applies.
+Weather and news load independently, refresh every five minutes while the dashboard is visible,
+and retry after 30 seconds if an update fails. A failed refresh keeps the last
+reading visible and marks it as stale. Their provider requests use a 15-second
+connect/read timeout; failures are logged on the server.
 The read-only device view remains available at `/observer`; the observer API
 and Grafana dashboard are unchanged.
 

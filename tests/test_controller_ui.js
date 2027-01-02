@@ -6,7 +6,7 @@ const vm = require("node:vm");
 const source = fs.readFileSync("static/controller.js", "utf8");
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
-function harness({ oldTemplate = false, blocks = [], forecast = [], station = {}, now } = {}) {
+function harness({ oldTemplate = false, blocks = [], forecast = [], station = {}, now, feedRequests = {} } = {}) {
   class Element {
     constructor() {
       this.dataset = {};
@@ -62,10 +62,15 @@ function harness({ oldTemplate = false, blocks = [], forecast = [], station = {}
     querySelector: (selector) => oldTemplate && selector === "#track-progress" ? null : get(selector),
     querySelectorAll: (selector) => selector === "[data-command]" ? [toggle, next] : [],
     createElement: () => new Element(),
-    addEventListener: (name, callback) => { listeners[name] = callback; },
+    addEventListener: (name, callback) => {
+      const previous = listeners[name];
+      listeners[name] = (...args) => { previous?.(...args); callback(...args); };
+    },
   };
   const fetch = async (path, options) => {
     calls.push({ path, options });
+    const feed = Object.entries(feedRequests).find(([suffix]) => path.endsWith(suffix));
+    if (feed) return feed[1](options);
     if (path.endsWith("/state") && stateRequest) return stateRequest();
     if (path.endsWith("/command") && commandError) throw new Error("Network error");
     const data = path.endsWith("/state") ? { ...state } :
@@ -78,10 +83,15 @@ function harness({ oldTemplate = false, blocks = [], forecast = [], station = {}
     return { ok: true, json: async () => data };
   };
   vm.runInNewContext(source, {
-    document, fetch, Intl, Date: now === undefined ? Date : ClockDate,
+    document, fetch, Intl, AbortController, Date: now === undefined ? Date : ClockDate,
     window: { innerHeight: 600, scrollBy() {}, requestAnimationFrame: () => 1, cancelAnimationFrame() {} },
     setInterval: (callback, delay) => intervals.push({ callback, delay }),
-    setTimeout: (callback, delay) => timeouts.push({ callback, delay }),
+    setTimeout: (callback, delay) => {
+      const timer = { callback, delay, cancelled: false };
+      timeouts.push(timer);
+      return timer;
+    },
+    clearTimeout: (timer) => { timer.cancelled = true; },
   });
   return {
     document, get, toggle, next, listeners, intervals, timeouts, calls,
@@ -91,6 +101,70 @@ function harness({ oldTemplate = false, blocks = [], forecast = [], station = {}
     setTime: (value) => { currentTime = value; },
   };
 }
+
+test("weather and news retry independently and retain visibly stale data", async () => {
+  let weatherResolve;
+  let weatherResponse = () => new Promise((resolve) => { weatherResolve = resolve; });
+  let newsResponse = () => Promise.resolve({ ok: true, json: async () => ({
+    items: [{ title: "Headline", link: "https://www.volkskrant.nl/test" }],
+  }) });
+  const ui = harness({ feedRequests: {
+    "/weather": () => weatherResponse(),
+    "/news": () => newsResponse(),
+  } });
+  await flush();
+  assert.equal(ui.get("#news-list").children[0].children[1].textContent, "Headline");
+  assert.equal(ui.get("#temperature").textContent, "");
+  weatherResolve({ ok: true, json: async () => ({ station: { temperature: 12 }, forecast: [] }) });
+  await flush();
+  assert.equal(ui.get("#temperature").textContent, "12°");
+  const timers = ui.timeouts.filter((timer) => timer.delay === 300000 && !timer.cancelled);
+  assert.equal(timers.length, 2);
+
+  weatherResponse = () => Promise.reject(new Error("offline"));
+  await timers[1].callback();
+  assert.equal(ui.get("#temperature").textContent, "12°");
+  assert.match(ui.get("#weather-status").textContent, /showing last reading/i);
+  weatherResponse = () => Promise.resolve({ ok: true, json: async () => ({
+    station: { temperature: 14 }, forecast: [],
+  }) });
+  await ui.timeouts.find((timer) => timer.delay === 30000 && !timer.cancelled).callback();
+  assert.equal(ui.get("#temperature").textContent, "14°");
+  assert.equal(ui.get("#weather-status").textContent, "");
+
+  newsResponse = () => Promise.reject(new Error("offline"));
+  await timers[0].callback();
+  assert.equal(ui.get("#news-list").children[0].children[1].textContent, "Headline");
+  assert.match(ui.get("#news-status").textContent, /showing last headlines/i);
+  newsResponse = () => Promise.resolve({ ok: true, json: async () => ({
+    items: [{ title: "Updated", link: "https://www.volkskrant.nl/updated" }],
+  }) });
+  await ui.timeouts.filter((timer) => timer.delay === 30000 && !timer.cancelled).at(-1).callback();
+  assert.equal(ui.get("#news-list").children[0].children[1].textContent, "Updated");
+  assert.equal(ui.get("#news-status").textContent, "");
+});
+
+test("a hung weather request times out without overlapping and retries when visible", async () => {
+  const ui = harness({ feedRequests: {
+    "/weather": ({ signal }) => new Promise((_resolve, reject) => {
+      signal.addEventListener("abort", () => reject(new Error("aborted")));
+    }),
+  } });
+  await flush();
+  ui.listeners.visibilitychange();
+  assert.equal(ui.calls.filter(({ path }) => path.endsWith("/weather")).length, 1);
+  const timeout = ui.timeouts.find((timer) => timer.delay === 30000 && !timer.cancelled);
+  timeout.callback();
+  await flush();
+  assert.match(ui.get("#weather-status").textContent, /unavailable/i);
+  const retry = ui.timeouts.find((timer) => timer.delay === 30000 && !timer.cancelled);
+  ui.document.hidden = true;
+  await retry.callback();
+  assert.equal(ui.calls.filter(({ path }) => path.endsWith("/weather")).length, 1);
+  ui.document.hidden = false;
+  ui.listeners.visibilitychange();
+  assert.equal(ui.calls.filter(({ path }) => path.endsWith("/weather")).length, 2);
+});
 
 test("header clock follows local time and updates the date across midnight", () => {
   const before = new Date(2026, 11, 31, 23, 59, 59);

@@ -394,6 +394,49 @@ class ControllerClientTests(unittest.TestCase):
             with self.assertRaises(IntegrationUnavailable):
                 NewsClient(http=FakeHTTP(response)).headlines()
 
+    def test_weather_and_news_http_failures_and_recovery_are_independent(self):
+        requests_seen = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, _format, *args):
+                return
+
+            def do_GET(self):
+                requests_seen.append(self.path)
+                if self.path == "/news" and requests_seen.count("/news") == 1:
+                    self.send_response(503)
+                    self.end_headers()
+                    return
+                if self.path == "/weather":
+                    body = json.dumps({
+                        "actual": {"stationmeasurements": [{"lat": 52.7, "lon": 5.9, "temperature": 12}]},
+                        "forecast": {"fivedayforecast": []},
+                    }).encode()
+                else:
+                    body = (b"<rss><channel><item><title>News</title>"
+                            b"<link>https://www.volkskrant.nl/test</link></item></channel></rss>")
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(body)
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            base = f"http://127.0.0.1:{server.server_port}"
+            with patch("controller.WEATHER_URL", base + "/weather"), patch("controller.NEWS_URL", base + "/news"):
+                weather, news = BuienradarClient(timeout=2), NewsClient(timeout=2)
+                self.assertEqual(weather.current(52.7, 5.9)["station"]["temperature"], 12)
+                with self.assertRaises(IntegrationUnavailable):
+                    news.headlines()
+                self.assertEqual(weather.current(52.7, 5.9)["station"]["temperature"], 12)
+                self.assertEqual(news.headlines()["items"][0]["title"], "News")
+        finally:
+            server.shutdown()
+            thread.join()
+            server.server_close()
+        self.assertEqual(requests_seen, ["/weather", "/news", "/weather", "/news"])
+
     def test_waste_returns_next_three_collections_from_today(self):
         def entry(day, code):
             return {"date": f"{day}T00:00:00Z", "wasteType": {"code": code, "title": code.title()}}
