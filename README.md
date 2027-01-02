@@ -110,7 +110,8 @@ block until you add it. It does not add movie suggestions.
 The Energy prices block compares the current hour and next 23 hours using ANWB's
 public electricity and gas `allInPrijs` feed, in euro cents per kWh and per m³.
 Its two axes use separate scales; the four lowest available hours for each
-utility are highlighted, including all ties. Missing unpublished prices and
+utility are highlighted, including all ties. Unpublished prices (including
+ANWB's `null` values) are shown as missing without hiding available hours, and
 provider failures are shown explicitly. Times are in Europe/Amsterdam, including
 daylight-saving transitions. The server caches successful responses for five
 minutes. These are public ANWB prices, not account-specific invoices; contract
