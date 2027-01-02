@@ -74,10 +74,14 @@ class ControllerClientTests(unittest.TestCase):
                     [{"date": "2027-01-01T20:00:00+01:00",
                       "values": {"marktprijs": 99, "allInPrijs": -2}},
                      {"date": "2027-01-01T21:00:00+01:00",
-                      "values": {"allInPrijs": 17}}]
+                       "values": {"allInPrijs": None}},
+                      {"date": "2027-01-01T22:00:00+01:00",
+                       "values": {"allInPrijs": 17}}]
                     if url.endswith("/electricity") else
                     [{"date": "2027-01-01T20:00:00+01:00",
-                      "values": {"allInPrijs": 157}}]
+                       "values": {"allInPrijs": 157}},
+                      {"date": "2027-01-01T21:00:00+01:00",
+                       "values": {"allInPrijs": None}}]
                 )
                 return FakeFeed(json.dumps({"data": entries}).encode())
 
@@ -89,8 +93,9 @@ class ControllerClientTests(unittest.TestCase):
         self.assertEqual(len(data["hours"]), 24)
         self.assertEqual(data["hours"][0],
                          {"start": "2027-01-01T19:00:00Z", "electricity": -2, "gas": 157})
-        self.assertEqual(data["hours"][1]["electricity"], 17)
+        self.assertIsNone(data["hours"][1]["electricity"])
         self.assertIsNone(data["hours"][1]["gas"])
+        self.assertEqual(data["hours"][2]["electricity"], 17)
         self.assertEqual(data["errors"], {})
         self.assertEqual(http.calls[0][1]["params"], {
             "startDate": "2027-01-01T19:00:00.000Z",
@@ -133,6 +138,8 @@ class ControllerClientTests(unittest.TestCase):
             [{"date": "2027-01-01T00:00:00Z", "values": {"allInPrijs": True}}],
             [{"date": "2027-01-01T00:00:00", "values": {"allInPrijs": 10}}],
             [{"date": "2027-01-01T00:00:00Z", "values": {"allInPrijs": 10}}] * 2,
+            [{"date": "2027-01-01T00:00:00Z", "values": {"allInPrijs": None}}] * 2,
+            [{"date": "2027-01-01T00:00:00Z", "values": {"allInPrijs": "10"}}],
             [{"date": "2027-01-01T00:00:00Z", "values": {"allInPrijs": float("nan")}}],
         ):
             with self.subTest(entries=entries), self.assertRaises(IntegrationUnavailable):
@@ -158,6 +165,9 @@ class ControllerClientTests(unittest.TestCase):
                 self.wfile.write(json.dumps({"data": [{
                     "date": "2027-01-01T20:00:00+01:00",
                     "values": {"allInPrijs": 24},
+                }, {
+                    "date": "2027-01-01T21:00:00+01:00",
+                    "values": {"allInPrijs": None},
                 }]}).encode())
 
         server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -176,6 +186,8 @@ class ControllerClientTests(unittest.TestCase):
         self.assertEqual(requests_seen[0][1]["startDate"], ["2027-01-01T19:00:00.000Z"])
         self.assertEqual(requests_seen[0][1]["interval"], ["HOUR"])
         self.assertEqual(data["hours"][0]["electricity"], 24)
+        self.assertIsNone(data["hours"][1]["electricity"])
+        self.assertNotIn("electricity", data["errors"])
         self.assertIn("gas", data["errors"])
 
     def test_system_health_reports_measurements_and_isolates_database_failure(self):

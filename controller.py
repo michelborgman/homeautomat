@@ -212,9 +212,11 @@ class EnergyClient:
             for entry in entries:
                 instant = datetime.fromisoformat(entry["date"])
                 value = entry["values"]["allInPrijs"]
-                if instant.utcoffset() is None or isinstance(value, bool) or not isinstance(value, (int, float)):
+                if instant.utcoffset() is None:
                     raise ValueError
-                if not math.isfinite(value):
+                if value is not None and (
+                    isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value)
+                ):
                     raise ValueError
                 instant = instant.astimezone(timezone.utc)
                 if instant.minute or instant.second or instant.microsecond:
