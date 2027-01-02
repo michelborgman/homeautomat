@@ -566,6 +566,7 @@ def create_app(config: dict | None = None) -> Flask:
         HOMEY_INGEST_TOKEN=os.environ.get("HOMEY_INGEST_TOKEN"),
         ATHOM_API_BASE_URL="https://api.athom.com",
         HOMEY_HTTP_TIMEOUT=8.0,
+        CONTROLLER_FEED_HTTP_TIMEOUT=15.0,
         OAUTH_STATE_TTL=600,
         HISTORY_RETENTION_DAYS=int(os.environ.get("HISTORY_RETENTION_DAYS", "90")),
         BUIENRADAR_LATITUDE=float(os.environ.get("BUIENRADAR_LATITUDE", "52.726")),
@@ -627,10 +628,10 @@ def create_app(config: dict | None = None) -> Flask:
     app.extensions["homey_ingest_rate_lock"] = threading.Lock()
     app.extensions["homey_ingest_rate"] = {}
     app.extensions["buienradar_client"] = BuienradarClient(
-        timeout=app.config["HOMEY_HTTP_TIMEOUT"]
+        timeout=app.config["CONTROLLER_FEED_HTTP_TIMEOUT"]
     )
     app.extensions["news_client"] = NewsClient(
-        timeout=app.config["HOMEY_HTTP_TIMEOUT"]
+        timeout=app.config["CONTROLLER_FEED_HTTP_TIMEOUT"]
     )
     app.extensions["energy_client"] = EnergyClient(timeout=app.config["HOMEY_HTTP_TIMEOUT"])
     app.extensions["waste_client"] = None
@@ -1318,7 +1319,8 @@ def create_app(config: dict | None = None) -> Flask:
                 app.config["BUIENRADAR_LATITUDE"],
                 app.config["BUIENRADAR_LONGITUDE"],
             )
-        except IntegrationUnavailable:
+        except IntegrationUnavailable as exc:
+            LOGGER.warning("Weather update failed: %s", exc)
             return jsonify({"error": "weather service unavailable"}), 503
         return jsonify(data)
 
@@ -1329,7 +1331,8 @@ def create_app(config: dict | None = None) -> Flask:
             return api_denied()
         try:
             data = app.extensions["news_client"].headlines()
-        except IntegrationUnavailable:
+        except IntegrationUnavailable as exc:
+            LOGGER.warning("News update failed: %s", exc)
             return jsonify({"error": "news service unavailable"}), 503
         return jsonify(data)
 

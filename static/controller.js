@@ -42,6 +42,35 @@
     return data;
   };
 
+  const requestFeed = async (path) => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 30000);
+    try {
+      return await request(path, { signal: controller.signal });
+    } finally {
+      clearTimeout(timeout);
+    }
+  };
+  const refreshFeed = (load) => {
+    let pending = false;
+    let timer = null;
+    const refresh = async () => {
+      if (document.hidden || pending) return;
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+      pending = true;
+      let success = false;
+      try {
+        success = await load();
+      } finally {
+        pending = false;
+        if (!document.hidden) timer = setTimeout(refresh, success ? 300000 : 30000);
+      }
+    };
+    document.addEventListener("visibilitychange", refresh);
+    refresh();
+  };
+
   const applyLayout = (next) => {
     layout = next;
     const grid = document.querySelector("#layout");
@@ -248,9 +277,11 @@
     if (/zonnig|zonovergoten|helder/.test(text)) return ["☀", description];
     return ["?", `Conditions unknown: ${description}`];
   };
+  let hasWeatherData = false;
   const describeWeather = async () => {
+    const status = document.querySelector("#weather-status");
     try {
-      const data = await request("/api/v1/controller/weather");
+      const data = await requestFeed("/api/v1/controller/weather");
       const station = data.station || {};
       const temperature = station.temperature ?? station.temperaturefeel;
       document.querySelector("#temperature").textContent =
@@ -291,18 +322,26 @@
         item.append(label, icon, range);
         forecast.append(item);
       }
-    } catch (error) {
-      document.querySelector("#weather-description").textContent = "Weather unavailable";
-      showError(error.message);
+      hasWeatherData = true;
+      if (status) status.textContent = "";
+      return true;
+    } catch {
+      const message = hasWeatherData
+        ? "Weather update failed; showing last reading. Retrying shortly."
+        : "Weather unavailable. Retrying shortly.";
+      if (status) status.textContent = message;
+      else if (!hasWeatherData) document.querySelector("#weather-description").textContent = message;
+      return false;
     }
   };
 
+  let hasNewsData = false;
   const loadNews = async () => {
     const list = document.querySelector("#news-list");
-    if (!list || document.hidden) return;
+    if (!list) return false;
     const status = document.querySelector("#news-status");
     try {
-      const data = await request("/api/v1/controller/news");
+      const data = await requestFeed("/api/v1/controller/news");
       list.replaceChildren(...(data.items || []).map((item) => {
         const row = document.createElement("li");
         const link = document.createElement("a");
@@ -319,8 +358,13 @@
         return row;
       }));
       status.textContent = "";
+      hasNewsData = true;
+      return true;
     } catch {
-      status.textContent = "Headlines are unavailable right now.";
+      status.textContent = hasNewsData
+        ? "News update failed; showing last headlines. Retrying shortly."
+        : "Headlines are unavailable right now. Retrying shortly.";
+      return false;
     }
   };
 
@@ -510,10 +554,9 @@
   updateClock();
   setInterval(updateClock, 1000);
   initializeLayout();
-  describeWeather();
+  refreshFeed(describeWeather);
   loadMusic();
-  loadNews();
-  setInterval(loadNews, 300000);
+  refreshFeed(loadNews);
   loadWaste();
   // Keeps "Today"/"Tomorrow" current; the server only asks ROVA once an hour.
   setInterval(loadWaste, 300000);

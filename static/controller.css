@@ -60,6 +60,7 @@ button:disabled { opacity: .6; cursor: default; }
 .news-list time { flex: none; min-width: 38px; color: #9ce5f4; font-size: 11px; font-variant-numeric: tabular-nums; }
 .news-list a { display: flex; flex: 1; align-items: center; min-width: 0; min-height: 44px; padding: 7px 0; color: var(--ink); font-size: 14px; font-weight: 600; line-height: 1.35; text-decoration: none; overflow-wrap: anywhere; }
 .news-card > .muted:empty { display: none; }
+.weather-card > .feed-status:empty { display: none; }
 .health-summary { justify-self: start; max-width: 100%; padding: 4px 0; border: 0; background: transparent; color: var(--muted); text-align: left; }
 .health-title { display: block; color: #83e5fa; font-size: 10px; font-weight: 700; letter-spacing: .12em; }
 .health-title > span { padding-left: 2px; opacity: .7; }
@@ -137,6 +138,7 @@ button:disabled { opacity: .6; cursor: default; }
 .temperature { font-size: 60px; font-weight: 350; line-height: .95; letter-spacing: -4px; }
 .weather-description { max-width: 160px; padding-left: 14px; border-left: 1px solid #bfe7f43d; color: #f1faff; font-size: 14px; font-weight: 600; }
 .weather-card > .muted { position: relative; z-index: 1; margin: 12px 0 18px; }
+.weather-card > .feed-status { margin: 0 0 12px; }
 .forecast { position: relative; z-index: 1; display: flex; gap: 8px; margin-top: auto; padding-top: 12px; border-top: 1px solid #c8eff52b; }
 .forecast-day { flex: 1; color: #bdd0dc; font-size: 11px; }
 .weather-card[data-size="small"] .forecast-day > span:first-child, .weather-card[data-size="medium"] .forecast-day > span:first-child { display: block; min-height: 3em; white-space: pre-line; }
